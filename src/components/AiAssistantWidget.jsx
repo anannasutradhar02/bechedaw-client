@@ -1,112 +1,175 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
-export default function AiAssistantWidget() {
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+
+const STARTER_PROMPTS = [
+    "Budget-friendly phones under ৳15,000?",
+    "Any laptops in Dhaka right now?",
+    "Show me approved furniture listings",
+];
+
+export default function AiChatWidget() {
     const [open, setOpen] = useState(false);
     const [input, setInput] = useState("");
+    const [sending, setSending] = useState(false);
     const [messages, setMessages] = useState([
         {
             role: "assistant",
-            content: "হ্যালো! Bechedaw-এর প্রোডাক্ট বা বাজেট নিয়ে প্রশ্ন করতে পারেন।",
+            text: "Hi! I am Bechedaw Assistant. Ask me about available pre-owned items, prices, or locations.",
         },
     ]);
-    const [loading, setLoading] = useState(false);
-    const bottomRef = useRef(null);
 
-    useEffect(() => {
-        bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, [messages, open]);
+    const sendMessage = async (text) => {
+        const trimmed = String(text || "").trim();
+        if (!trimmed || sending) return;
 
-    async function handleSend(e) {
-        e.preventDefault();
-        const text = input.trim();
-        if (!text || loading) return;
-
-        const nextMessages = [...messages, { role: "user", content: text }];
-        setMessages(nextMessages);
+        setMessages((prev) => [...prev, { role: "user", text: trimmed }]);
         setInput("");
-        setLoading(true);
+        setSending(true);
 
         try {
-            const res = await fetch("/api/chat", {
+            const res = await fetch(`${API_URL}/api/ai/chat`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ prompt: text, messages: nextMessages.slice(-8) }),
+                credentials: "include",
+                body: JSON.stringify({ message: trimmed }),
             });
 
-            const data = await res.json().catch(() => ({}));
-            const reply =
-                data.reply || data.error || "এই মুহূর্তে উত্তর আনা যাচ্ছে না।";
+            const data = await res.json();
+            if (!res.ok) {
+                throw new Error(data.message || "Could not get AI response.");
+            }
 
-            setMessages((prev) => [...prev, { role: "assistant", content: reply }]);
-        } catch {
             setMessages((prev) => [
                 ...prev,
-                { role: "assistant", content: "নেটওয়ার্ক বা সার্ভার সমস্যা হয়েছে।" },
+                { role: "assistant", text: data.reply || "No response received." },
+            ]);
+        } catch (err) {
+            setMessages((prev) => [
+                ...prev,
+                {
+                    role: "assistant",
+                    text:
+                        err instanceof Error
+                            ? err.message
+                            : "Something went wrong while contacting AI Assistant.",
+                },
             ]);
         } finally {
-            setLoading(false);
+            setSending(false);
         }
-    }
+    };
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        sendMessage(input);
+    };
 
     return (
         <div className="fixed bottom-5 right-5 z-50">
-            {open ? (
-                <div className="w-80 sm:w-96 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl">
-                    <div className="flex items-center justify-between bg-black px-4 py-3 text-white">
-                        <span className="text-sm font-semibold">AI Shopping Assistant</span>
+            {open && (
+                <div className="mb-3 flex h-[480px] w-[350px] max-w-[calc(100vw-2.5rem)] flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-2xl">
+                    <div className="flex items-center justify-between bg-slate-900 px-5 py-4 text-white">
+                        <div>
+                            <div className="flex items-center gap-2">
+                                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                                <h3 className="text-sm font-semibold tracking-wide">
+                                    Bechedaw Assistant
+                                </h3>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-slate-300">
+                                Grounded in live marketplace listings
+                            </p>
+                        </div>
                         <button
                             type="button"
                             onClick={() => setOpen(false)}
-                            className="text-xs text-gray-300 hover:text-white"
+                            className="rounded-lg px-2 py-1 text-xs text-slate-300 transition hover:bg-white/10 hover:text-white"
                         >
                             Close
                         </button>
                     </div>
 
-                    <div className="max-h-72 space-y-3 overflow-y-auto p-4 text-sm">
-                        {messages.map((msg, i) => (
+                    <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/70 p-4">
+                        {messages.map((msg, idx) => (
                             <div
-                                key={i}
-                                className={`whitespace-pre-wrap rounded-xl px-3 py-2 ${msg.role === "user"
-                                    ? "ml-8 bg-black text-white"
-                                    : "mr-8 bg-gray-100 text-gray-900"
+                                key={idx}
+                                className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"
                                     }`}
                             >
-                                {msg.content}
+                                <div
+                                    className={`max-w-[85%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs ${msg.role === "user"
+                                            ? "bg-slate-900 text-white"
+                                            : "border border-slate-200/80 bg-white text-slate-800"
+                                        }`}
+                                >
+                                    {msg.text}
+                                </div>
                             </div>
                         ))}
-                        {loading ? <p className="text-xs text-gray-500">Thinking...</p> : null}
-                        <div ref={bottomRef} />
+
+                        {sending && (
+                            <div className="flex justify-start">
+                                <div className="rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs text-slate-500">
+                                    Searching listings...
+                                </div>
+                            </div>
+                        )}
+
+                        {messages.length === 1 && !sending && (
+                            <div className="pt-2">
+                                <p className="mb-1.5 text-[11px] font-medium text-slate-400">
+                                    Quick prompts
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {STARTER_PROMPTS.map((prompt) => (
+                                        <button
+                                            key={prompt}
+                                            type="button"
+                                            onClick={() => sendMessage(prompt)}
+                                            className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-left text-[11px] text-slate-700 transition hover:border-slate-300 hover:bg-slate-100"
+                                        >
+                                            {prompt}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </div>
 
-                    <form onSubmit={handleSend} className="flex gap-2 border-t p-3">
+                    <form
+                        onSubmit={handleSubmit}
+                        className="flex items-center gap-2 border-t border-slate-200/80 bg-white p-3"
+                    >
                         <input
                             type="text"
                             value={input}
                             onChange={(e) => setInput(e.target.value)}
-                            placeholder="প্রশ্ন লিখুন..."
-                            className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-black focus:outline-none"
+                            placeholder="Ask about listings..."
+                            disabled={sending}
+                            className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 outline-none transition focus:border-slate-400 focus:bg-white"
                         />
                         <button
                             type="submit"
-                            disabled={loading}
-                            className="rounded-lg bg-black px-3.5 py-2 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+                            disabled={sending || !input.trim()}
+                            className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
                         >
                             Send
                         </button>
                     </form>
                 </div>
-            ) : (
-                <button
-                    type="button"
-                    onClick={() => setOpen(true)}
-                    className="rounded-full bg-black px-5 py-3 text-sm font-medium text-white shadow-lg hover:bg-gray-800"
-                >
-                    AI Assistant
-                </button>
             )}
+
+            <button
+                type="button"
+                onClick={() => setOpen((prev) => !prev)}
+                className="flex items-center gap-2.5 rounded-full bg-slate-900 px-5 py-3 text-sm font-medium text-white shadow-lg transition hover:bg-slate-800"
+            >
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                <span>{open ? "Hide Assistant" : "Ask AI"}</span>
+            </button>
         </div>
     );
 }
