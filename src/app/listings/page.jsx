@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import AiAssistantWidget from "@/components/AiAssistantWidget";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const LOCAL_WISHLIST_KEY = "bechedaw_wishlist_ids";
 
 const CATEGORIES = [
     "all",
@@ -17,6 +18,30 @@ const CATEGORIES = [
     "books",
 ];
 
+function getAuthToken() {
+    if (typeof window === "undefined") return "";
+    return (
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        ""
+    );
+}
+
+function readLocalWishlist() {
+    if (typeof window === "undefined") return [];
+    try {
+        const raw = JSON.parse(localStorage.getItem(LOCAL_WISHLIST_KEY) || "[]");
+        return Array.isArray(raw) ? raw.map(String) : [];
+    } catch {
+        return [];
+    }
+}
+
+function writeLocalWishlist(ids) {
+    if (typeof window === "undefined") return;
+    localStorage.setItem(LOCAL_WISHLIST_KEY, JSON.stringify([...new Set(ids)]));
+}
+
 export default function ListingsPage() {
     const [listings, setListings] = useState([]);
     const [category, setCategory] = useState("all");
@@ -25,6 +50,8 @@ export default function ListingsPage() {
     const [error, setError] = useState("");
     const [orderingId, setOrderingId] = useState(null);
     const [feedback, setFeedback] = useState("");
+    const [wishlistIds, setWishlistIds] = useState([]);
+    const [togglingId, setTogglingId] = useState(null);
 
     const loadListings = async () => {
         try {
@@ -56,20 +83,99 @@ export default function ListingsPage() {
         loadListings();
     }, [category]);
 
+    useEffect(() => {
+        const localIds = readLocalWishlist();
+        setWishlistIds(localIds);
+
+        const token = getAuthToken();
+        if (!token) return;
+
+        fetch(`${API_URL}/api/wishlist`, {
+            headers: { Authorization: `Bearer ${token}` },
+            credentials: "include",
+        })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (!Array.isArray(data?.wishlist)) return;
+                const serverIds = data.wishlist.map((entry) =>
+                    String(entry.listingId || entry._id)
+                );
+                const merged = [...new Set([...localIds, ...serverIds])];
+                setWishlistIds(merged);
+                writeLocalWishlist(merged);
+            })
+            .catch(() => { });
+    }, []);
+
     const handleSearchSubmit = (e) => {
         e.preventDefault();
         loadListings();
     };
 
+    const handleToggleWishlist = async (id) => {
+        const listingId = String(id);
+        if (togglingId === listingId) return;
+
+        const token = getAuthToken();
+        const isSaved = wishlistIds.includes(listingId);
+        const optimistic = isSaved
+            ? wishlistIds.filter((item) => item !== listingId)
+            : [...wishlistIds, listingId];
+
+        setWishlistIds(optimistic);
+        writeLocalWishlist(optimistic);
+
+        if (!token) {
+            setFeedback(
+                isSaved ? "Removed from Wishlist." : "Saved to Wishlist (Login to sync)."
+            );
+            return;
+        }
+
+        try {
+            setTogglingId(listingId);
+            const res = await fetch(`${API_URL}/api/wishlist/toggle`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${token}`,
+                },
+                credentials: "include",
+                body: JSON.stringify({ listingId }),
+            });
+
+            if (!res.ok) throw new Error("Could not update wishlist.");
+            const data = await res.json();
+            const confirmed = data.wishlisted
+                ? [...new Set([...wishlistIds, listingId])]
+                : wishlistIds.filter((item) => item !== listingId);
+
+            setWishlistIds(confirmed);
+            writeLocalWishlist(confirmed);
+        } catch {
+            // Revert on server failure
+            setWishlistIds(wishlistIds);
+            writeLocalWishlist(wishlistIds);
+            setFeedback("Wishlist update failed.");
+        } finally {
+            setTogglingId(null);
+        }
+    };
+
     const handleBuyNow = async (item) => {
         const id = item._id || item.id;
+        const token = getAuthToken();
+
         try {
             setOrderingId(id);
             setFeedback("");
 
             const res = await fetch(`${API_URL}/api/orders`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                    "Content-Type": "application/json",
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
                 credentials: "include",
                 body: JSON.stringify({
                     listingId: id,
@@ -84,9 +190,7 @@ export default function ListingsPage() {
 
             setFeedback(`Order placed for "${item.title}". Go to My Orders to pay.`);
         } catch (err) {
-            setFeedback(
-                err instanceof Error ? err.message : "Order request failed."
-            );
+            setFeedback(err instanceof Error ? err.message : "Order request failed.");
         } finally {
             setOrderingId(null);
         }
@@ -129,20 +233,29 @@ export default function ListingsPage() {
                         </form>
                     </div>
 
-                    <div className="mt-6 flex flex-wrap gap-2">
-                        {CATEGORIES.map((cat) => (
-                            <button
-                                key={cat}
-                                type="button"
-                                onClick={() => setCategory(cat)}
-                                className={`rounded-full px-4 py-1.5 text-xs font-medium capitalize transition ${category === cat
-                                        ? "bg-slate-900 text-white shadow-xs"
-                                        : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                                    }`}
-                            >
-                                {cat}
-                            </button>
-                        ))}
+                    <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap gap-2">
+                            {CATEGORIES.map((cat) => (
+                                <button
+                                    key={cat}
+                                    type="button"
+                                    onClick={() => setCategory(cat)}
+                                    className={`rounded-full px-4 py-1.5 text-xs font-medium capitalize transition ${category === cat
+                                            ? "bg-slate-900 text-white shadow-xs"
+                                            : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                        }`}
+                                >
+                                    {cat}
+                                </button>
+                            ))}
+                        </div>
+
+                        <Link
+                            href="/wishlist"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-4 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+                        >
+                            ♥ Wishlist ({wishlistIds.length})
+                        </Link>
                     </div>
                 </section>
 
@@ -180,11 +293,13 @@ export default function ListingsPage() {
                 ) : (
                     <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
                         {listings.map((item) => {
-                            const id = item._id || item.id;
+                            const id = String(item._id || item.id);
+                            const isSaved = wishlistIds.includes(id);
                             const image =
                                 item.images?.[0] ||
+                                item.image ||
                                 item.imageUrl ||
-                                "https://placehold.co/600x400/f1f5f9/64748b?text=Bechedaw+Item";
+                                "https://placehold.co/600x400/f1f5f9/64748b?text=No+Image";
 
                             return (
                                 <article
@@ -192,16 +307,36 @@ export default function ListingsPage() {
                                     className="group flex flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
                                 >
                                     <div className="relative h-48 overflow-hidden bg-slate-100">
-                                        <img
-                                            src={image}
-                                            alt={item.title}
-                                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                                        />
+                                        <Link href={`/listings/${id}`}>
+                                            <img
+                                                src={image}
+                                                alt={item.title}
+                                                onError={(e) => {
+                                                    e.currentTarget.src =
+                                                        "https://placehold.co/600x400/f1f5f9/64748b?text=No+Image";
+                                                }}
+                                                className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                                            />
+                                        </Link>
+
                                         {item.condition && (
                                             <span className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1 text-[11px] font-semibold capitalize text-slate-800 shadow-xs backdrop-blur-xs">
                                                 {item.condition}
                                             </span>
                                         )}
+
+                                        <button
+                                            type="button"
+                                            onClick={() => handleToggleWishlist(id)}
+                                            disabled={togglingId === id}
+                                            aria-label={isSaved ? "Remove from wishlist" : "Add to wishlist"}
+                                            className={`absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full shadow-xs backdrop-blur-xs transition ${isSaved
+                                                    ? "bg-rose-500 text-white"
+                                                    : "bg-white/90 text-slate-700 hover:bg-rose-50 hover:text-rose-600"
+                                                }`}
+                                        >
+                                            {isSaved ? "♥" : "♡"}
+                                        </button>
                                     </div>
 
                                     <div className="flex flex-1 flex-col justify-between p-5">
@@ -212,9 +347,11 @@ export default function ListingsPage() {
                                                 </span>
                                                 <span>{item.location || "Bangladesh"}</span>
                                             </div>
-                                            <h2 className="mt-1.5 line-clamp-1 text-base font-semibold text-slate-900">
-                                                {item.title}
-                                            </h2>
+                                            <Link href={`/listings/${id}`}>
+                                                <h2 className="mt-1.5 line-clamp-1 text-base font-semibold text-slate-900 hover:text-emerald-700">
+                                                    {item.title}
+                                                </h2>
+                                            </Link>
                                             {item.description && (
                                                 <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-500">
                                                     {item.description}
