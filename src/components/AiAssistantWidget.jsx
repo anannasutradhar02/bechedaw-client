@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const STARTER_PROMPTS = [
     "Budget-friendly phones under ৳15,000?",
@@ -37,9 +37,9 @@ export default function AiChatWidget() {
                 body: JSON.stringify({ message: trimmed }),
             });
 
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-                throw new Error(data.message || "Could not get AI response.");
+                throw new Error(data.message || data.error || "Could not get AI response.");
             }
 
             setMessages((prev) => [
@@ -101,8 +101,8 @@ export default function AiChatWidget() {
                             >
                                 <div
                                     className={`max-w-[85%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs ${msg.role === "user"
-                                            ? "bg-slate-900 text-white"
-                                            : "border border-slate-200/80 bg-white text-slate-800"
+                                        ? "bg-slate-900 text-white"
+                                        : "border border-slate-200/80 bg-white text-slate-800"
                                         }`}
                                 >
                                     {msg.text}
