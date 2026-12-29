@@ -1,144 +1,182 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { registerWithEmail, startGoogleLogin } from "@/lib/auth";
+import { useState } from "react";
+
+const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
+    ? String(RAW_API_URL).replace(/\/+$/, "")
+    : `${String(RAW_API_URL).replace(/\/+$/, "")}/api`;
+
+const REGISTER_IMAGE =
+    "https://images.unsplash.com/photo-1556742502-ec7c0e9f34b1?auto=format&fit=crop&w=1200&q=85";
 
 export default function RegisterPage() {
     const router = useRouter();
-    const [name, setName] = useState("");
-    const [email, setEmail] = useState("");
-    const [password, setPassword] = useState("");
-    const [role, setRole] = useState("buyer");
-    const [error, setError] = useState("");
+    const [form, setForm] = useState({ name: "", email: "", password: "" });
     const [loading, setLoading] = useState(false);
+    const [error, setError] = useState("");
 
-    async function handleSubmit(e) {
+    const handleGoogleSignup = () => {
+        window.location.href = `${API_BASE}/auth/google`;
+    };
+
+    const handleSubmit = async (e) => {
         e.preventDefault();
         setError("");
         setLoading(true);
-
         try {
-            await registerWithEmail({ name, email, password, role });
-            router.push(role === "seller" ? "/dashboard/seller" : "/dashboard/buyer");
-            router.refresh();
+            const res = await fetch(`${API_BASE}/auth/register`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "include",
+                body: JSON.stringify(form),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || "Registration failed");
+            router.push("/login");
         } catch (err) {
-            setError(err?.message || "Registration failed");
+            setError(err.message || "Could not create account");
         } finally {
             setLoading(false);
         }
-    }
+    };
 
     return (
-        <main className="mx-auto max-w-md px-4 py-12">
-            <div className="rounded-xl border bg-white p-6 shadow-sm space-y-5">
-                <div className="space-y-1">
-                    <h1 className="text-2xl font-bold tracking-tight">Create Bechedaw Account</h1>
-                    <p className="text-sm text-gray-600">
-                        Join as a buyer or seller to start trading on Bechedaw.com.
-                    </p>
+        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+            <div className="grid overflow-hidden rounded-[2rem] border border-slate-200/80 bg-white shadow-2xl lg:grid-cols-12">
+                <div className="relative hidden flex-col justify-between bg-gradient-to-br from-emerald-950 via-slate-900 to-slate-950 p-10 text-white lg:col-span-6 lg:flex">
+                    <img
+                        src={REGISTER_IMAGE}
+                        alt="Join Bechedaw community"
+                        className="absolute inset-0 h-full w-full object-cover opacity-35"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-emerald-950/60 to-transparent" />
+
+                    <div className="relative flex items-center gap-2.5">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-400 text-sm font-extrabold text-slate-950">
+                            B
+                        </span>
+                        <span className="text-lg font-bold">Bechedaw.com</span>
+                    </div>
+
+                    <div className="relative space-y-3">
+                        <span className="inline-flex rounded-full bg-amber-400/20 px-3 py-1 text-xs font-semibold text-amber-300 ring-1 ring-amber-400/30">
+                            Start in 60 Seconds
+                        </span>
+                        <h2 className="text-3xl font-extrabold leading-tight">
+                            Buy smarter or turn pre-owned gear into cash.
+                        </h2>
+                        <p className="text-sm text-slate-300">
+                            Create your free account and upgrade to a verified seller anytime.
+                        </p>
+                    </div>
                 </div>
 
-                {error ? (
-                    <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
-                        {error}
+                <div className="flex flex-col justify-center p-8 sm:p-12 lg:col-span-6">
+                    <h1 className="text-3xl font-extrabold tracking-tight text-slate-900">
+                        Create Account
+                    </h1>
+                    <p className="mt-1.5 text-sm text-slate-500">
+                        Already have an account?{" "}
+                        <Link href="/login" className="font-semibold text-emerald-600 hover:underline">
+                            Sign in
+                        </Link>
                     </p>
-                ) : null}
 
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <div className="space-y-1.5">
-                        <label htmlFor="name" className="text-sm font-medium text-gray-700">
-                            Full Name
-                        </label>
-                        <input
-                            id="name"
-                            type="text"
-                            required
-                            autoComplete="name"
-                            placeholder="Your full name"
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            className="w-full rounded-lg border px-3 py-2 text-sm outline-none focus:border-black"
-                        />
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <label htmlFor="email" className="text-sm font-medium text-gray-700">
-                            Email
-                        </label>
-                        <input
-                            id="email"
-                            type="email"
-                            required
-                            autoComplete="email"
-                            placeholder="you@example.com"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            className="w-full rounded-lg border px-3 py-2 text-sm outline-none focus:border-black"
-                        />
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <label htmlFor="password" className="text-sm font-medium text-gray-700">
-                            Password
-                        </label>
-                        <input
-                            id="password"
-                            type="password"
-                            required
-                            minLength={6}
-                            autoComplete="new-password"
-                            placeholder="At least 6 characters"
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            className="w-full rounded-lg border px-3 py-2 text-sm outline-none focus:border-black"
-                        />
-                    </div>
-
-                    <div className="space-y-1.5">
-                        <label htmlFor="role" className="text-sm font-medium text-gray-700">
-                            Account Role
-                        </label>
-                        <select
-                            id="role"
-                            value={role}
-                            onChange={(e) => setRole(e.target.value)}
-                            className="w-full rounded-lg border bg-white px-3 py-2 text-sm outline-none focus:border-black"
-                        >
-                            <option value="buyer">Buyer</option>
-                            <option value="seller">Seller</option>
-                        </select>
-                    </div>
+                    {error && (
+                        <div className="mt-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
+                            {error}
+                        </div>
+                    )}
 
                     <button
-                        type="submit"
-                        disabled={loading}
-                        className="w-full rounded-lg bg-black py-2.5 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50"
+                        type="button"
+                        onClick={handleGoogleSignup}
+                        className="mt-6 flex w-full items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white py-3 text-sm font-semibold text-slate-800 shadow-xs transition hover:border-emerald-300 hover:bg-emerald-50/50"
                     >
-                        {loading ? "Creating account..." : "Register"}
+                        <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+                            <path
+                                fill="#4285F4"
+                                d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.5-1.14 2.77-2.4 3.62v3.01h3.88c2.27-2.09 3.54-5.17 3.54-8.87z"
+                            />
+                            <path
+                                fill="#34A853"
+                                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.01c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.26v3.1C3.23 21.3 7.31 24 12 24z"
+                            />
+                            <path
+                                fill="#FBBC05"
+                                d="M5.28 14.28c-.24-.72-.38-1.49-.38-2.28s.14-1.56.38-2.28V6.62H1.26A11.97 11.97 0 0 0 0 12c0 1.93.46 3.75 1.26 5.38l4.02-3.1z"
+                            />
+                            <path
+                                fill="#EA4335"
+                                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.23 2.7 1.26 6.62l4.02 3.1c.95-2.85 3.6-4.97 6.72-4.97z"
+                            />
+                        </svg>
+                        Continue with Google
                     </button>
-                </form>
 
-                <div className="relative py-1 text-center text-xs text-gray-400">
-                    <span className="bg-white px-2">OR</span>
+                    <div className="relative my-5 flex items-center">
+                        <div className="flex-grow border-t border-slate-200" />
+                        <span className="mx-3 text-xs font-medium text-slate-400">or</span>
+                        <div className="flex-grow border-t border-slate-200" />
+                    </div>
+
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                                Full Name
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                value={form.name}
+                                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                                placeholder="Your full name"
+                                className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+                            />
+                        </div>
+
+                        <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                                Email Address
+                            </label>
+                            <input
+                                type="email"
+                                required
+                                value={form.email}
+                                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                                placeholder="you@example.com"
+                                className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+                            />
+                        </div>
+
+                        <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                                Password
+                            </label>
+                            <input
+                                type="password"
+                                required
+                                minLength={6}
+                                value={form.password}
+                                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                                placeholder="At least 6 characters"
+                                className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+                            />
+                        </div>
+
+                        <button
+                            type="submit"
+                            disabled={loading}
+                            className="w-full rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-emerald-600/25 transition hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60"
+                        >
+                            {loading ? "Creating account..." : "Create Account →"}
+                        </button>
+                    </form>
                 </div>
-
-                <button
-                    type="button"
-                    onClick={startGoogleLogin}
-                    className="w-full rounded-lg border py-2.5 text-sm font-medium hover:bg-gray-50"
-                >
-                    Sign up with Google
-                </button>
-
-                <p className="text-center text-sm text-gray-600">
-                    Already have an account?{" "}
-                    <Link href="/login" className="font-medium text-black underline">
-                        Login
-                    </Link>
-                </p>
             </div>
-        </main>
+        </div>
     );
 }
