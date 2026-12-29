@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const IMGBB_API_KEY = process.env.NEXT_PUBLIC_IMGBB_API_KEY || "";
 
 const CATEGORIES = [
     "electronics",
@@ -19,9 +20,19 @@ const CATEGORIES = [
 
 const CONDITIONS = ["like-new", "good", "fair", "used"];
 
+function getAuthToken() {
+    if (typeof window === "undefined") return "";
+    return (
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        ""
+    );
+}
+
 export default function CreateListingPage() {
     const router = useRouter();
     const [submitting, setSubmitting] = useState(false);
+    const [uploading, setUploading] = useState(false);
     const [error, setError] = useState("");
     const [form, setForm] = useState({
         title: "",
@@ -38,9 +49,58 @@ export default function CreateListingPage() {
         setForm((prev) => ({ ...prev, [name]: value }));
     };
 
+    const handleFileUpload = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        setError("");
+        if (!file.type.startsWith("image/")) {
+            setError("Please select a valid image file.");
+            return;
+        }
+
+        if (!IMGBB_API_KEY) {
+            setError(
+                "ImgBB API key missing (NEXT_PUBLIC_IMGBB_API_KEY). For now, paste a direct https:// image URL."
+            );
+            return;
+        }
+
+        try {
+            setUploading(true);
+            const body = new FormData();
+            body.append("image", file);
+
+            const res = await fetch(
+                `https://api.imgbb.com/1/upload?key=${encodeURIComponent(IMGBB_API_KEY)}`,
+                {
+                    method: "POST",
+                    body,
+                }
+            );
+
+            const data = await res.json();
+            const uploadedUrl = data?.data?.display_url || data?.data?.url || "";
+            if (!res.ok || !uploadedUrl) {
+                throw new Error(data?.error?.message || "Image upload failed.");
+            }
+
+            setForm((prev) => ({ ...prev, imageUrl: uploadedUrl }));
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Image upload failed.");
+        } finally {
+            setUploading(false);
+        }
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         setError("");
+
+        if (uploading) {
+            setError("Please wait until the image finishes uploading.");
+            return;
+        }
 
         const numericPrice = Number(form.price);
         if (!form.title.trim() || Number.isNaN(numericPrice) || numericPrice <= 0) {
@@ -48,11 +108,17 @@ export default function CreateListingPage() {
             return;
         }
 
+        const cleanImage = form.imageUrl.trim();
+        const token = getAuthToken();
+
         try {
             setSubmitting(true);
             const res = await fetch(`${API_URL}/api/listings`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                    "Content-Type": "application/json",
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
                 credentials: "include",
                 body: JSON.stringify({
                     title: form.title.trim(),
@@ -60,7 +126,8 @@ export default function CreateListingPage() {
                     condition: form.condition,
                     price: numericPrice,
                     location: form.location.trim(),
-                    images: form.imageUrl.trim() ? [form.imageUrl.trim()] : [],
+                    image: cleanImage,
+                    images: cleanImage ? [cleanImage] : [],
                     description: form.description.trim(),
                 }),
             });
@@ -205,10 +272,35 @@ export default function CreateListingPage() {
                                 name="imageUrl"
                                 value={form.imageUrl}
                                 onChange={handleChange}
-                                placeholder="https://..."
+                                placeholder="https://i.ibb.co/..."
                                 className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-sm outline-none transition focus:border-slate-400 focus:bg-white"
                             />
                         </div>
+                    </div>
+
+                    <div>
+                        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-500">
+                            Upload From Laptop
+                        </label>
+                        <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleFileUpload}
+                            disabled={uploading}
+                            className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-sm text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-900 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-slate-800"
+                        />
+                        {uploading && (
+                            <p className="mt-1.5 text-xs font-medium text-emerald-700">
+                                Uploading image...
+                            </p>
+                        )}
+                        {form.imageUrl && (
+                            <img
+                                src={form.imageUrl}
+                                alt="Preview"
+                                className="mt-3 h-36 w-52 rounded-xl border border-slate-200 object-cover"
+                            />
+                        )}
                     </div>
 
                     <div>
@@ -234,7 +326,7 @@ export default function CreateListingPage() {
                         </Link>
                         <button
                             type="submit"
-                            disabled={submitting}
+                            disabled={submitting || uploading}
                             className="rounded-xl bg-slate-900 px-6 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50"
                         >
                             {submitting ? "Publishing..." : "Publish Listing"}
