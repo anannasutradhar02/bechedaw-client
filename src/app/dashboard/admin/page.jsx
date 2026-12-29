@@ -1,242 +1,179 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import DashboardShell from "@/components/DashboardShell";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+function getAuthHeaders() {
+    if (typeof window === "undefined") return {};
+    const token = localStorage.getItem("bechedaw_token") || "";
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export default function AdminDashboardPage() {
-    const [overview, setOverview] = useState(null);
-    const [users, setUsers] = useState([]);
+    const [stats, setStats] = useState({
+        totalUsers: 0,
+        totalSellers: 0,
+        pendingSellers: 0,
+        approvedSellers: 0,
+        totalListings: 0,
+        activeListings: 0,
+        pendingListings: 0,
+        soldListings: 0,
+        totalOrders: 0,
+        totalRevenue: 0,
+        monthlyTrends: [],
+    });
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState("");
-    const [updatingId, setUpdatingId] = useState(null);
-
-    const loadData = async () => {
-        try {
-            setLoading(true);
-            setError("");
-
-            const [overviewRes, usersRes] = await Promise.all([
-                fetch(`${API_URL}/api/analytics/admin-overview`, {
-                    credentials: "include",
-                }),
-                fetch(`${API_URL}/api/users`, {
-                    credentials: "include",
-                }),
-            ]);
-
-            if (!overviewRes.ok || !usersRes.ok) {
-                throw new Error(
-                    "Failed to load admin dashboard data. Make sure you are signed in as an admin."
-                );
-            }
-
-            const overviewData = await overviewRes.json();
-            const usersData = await usersRes.json();
-
-            setOverview(overviewData);
-            setUsers(usersData.users || []);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Something went wrong");
-        } finally {
-            setLoading(false);
-        }
-    };
 
     useEffect(() => {
-        loadData();
+        let active = true;
+        (async () => {
+            try {
+                const res = await fetch(`${API_URL}/api/admin/stats`, {
+                    credentials: "include",
+                    cache: "no-store",
+                    headers: getAuthHeaders(),
+                });
+                if (!res.ok) return;
+                const data = await res.json();
+                const s = data.stats || data;
+                if (active) {
+                    setStats({
+                        totalUsers: Number(s.totalUsers || 0),
+                        totalSellers: Number(s.totalSellers || 0),
+                        pendingSellers: Number(s.pendingSellers || 0),
+                        approvedSellers: Number(s.approvedSellers || 0),
+                        totalListings: Number(s.totalListings || 0),
+                        activeListings: Number(s.activeListings || 0),
+                        pendingListings: Number(s.pendingListings || 0),
+                        soldListings: Number(s.soldListings || 0),
+                        totalOrders: Number(s.totalOrders || 0),
+                        totalRevenue: Number(s.totalRevenue || 0),
+                        monthlyTrends: Array.isArray(s.monthlyTrends) ? s.monthlyTrends : [],
+                    });
+                }
+            } finally {
+                if (active) setLoading(false);
+            }
+        })();
+
+        return () => {
+            active = false;
+        };
     }, []);
 
-    const handleSellerStatus = async (userId, sellerStatus) => {
-        try {
-            setUpdatingId(userId);
-            const res = await fetch(`${API_URL}/api/users/${userId}/seller-status`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                credentials: "include",
-                body: JSON.stringify({ sellerStatus }),
-            });
-
-            if (!res.ok) throw new Error("Failed to update seller status");
-            await loadData();
-        } catch (err) {
-            alert(err instanceof Error ? err.message : "Update failed");
-        } finally {
-            setUpdatingId(null);
-        }
-    };
-
-    const handleToggleBan = async (userId, currentBanned) => {
-        try {
-            setUpdatingId(userId);
-            const res = await fetch(`${API_URL}/api/users/${userId}/ban`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                credentials: "include",
-                body: JSON.stringify({ isBanned: !currentBanned }),
-            });
-
-            if (!res.ok) throw new Error("Failed to update ban status");
-            await loadData();
-        } catch (err) {
-            alert(err instanceof Error ? err.message : "Update failed");
-        } finally {
-            setUpdatingId(null);
-        }
-    };
-
-    if (loading) {
-        return (
-            <div className="p-8 text-center text-gray-500">
-                Loading admin dashboard...
-            </div>
-        );
-    }
-
-    if (error) {
-        return (
-            <div className="max-w-4xl mx-auto p-6">
-                <div className="alert alert-error">
-                    <span>{error}</span>
-                </div>
-            </div>
-        );
-    }
-
     return (
-        <div className="max-w-7xl mx-auto p-6 space-y-8">
-            <div>
-                <h1 className="text-3xl font-bold">Admin Dashboard</h1>
-                <p className="text-sm text-gray-500 mt-1">
-                    Marketplace analytics, seller approvals, and user management
-                </p>
-            </div>
-
-            {overview && (
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-                    <div className="stat bg-base-100 border rounded-xl shadow-sm p-4">
-                        <div className="stat-title text-xs">Total Users</div>
-                        <div className="stat-value text-2xl">{overview.totalUsers}</div>
-                    </div>
-                    <div className="stat bg-base-100 border rounded-xl shadow-sm p-4">
-                        <div className="stat-title text-xs">Sellers</div>
-                        <div className="stat-value text-2xl">{overview.totalSellers}</div>
-                    </div>
-                    <div className="stat bg-base-100 border rounded-xl shadow-sm p-4">
-                        <div className="stat-title text-xs">Pending Sellers</div>
-                        <div className="stat-value text-2xl text-warning">
-                            {overview.pendingSellerRequests}
-                        </div>
-                    </div>
-                    <div className="stat bg-base-100 border rounded-xl shadow-sm p-4">
-                        <div className="stat-title text-xs">Total Listings</div>
-                        <div className="stat-value text-2xl">{overview.totalListings}</div>
-                    </div>
-                    <div className="stat bg-base-100 border rounded-xl shadow-sm p-4">
-                        <div className="stat-title text-xs">Total Orders</div>
-                        <div className="stat-value text-2xl">{overview.totalOrders}</div>
-                    </div>
-                    <div className="stat bg-base-100 border rounded-xl shadow-sm p-4">
-                        <div className="stat-title text-xs">Revenue</div>
-                        <div className="stat-value text-2xl text-success">
-                            ৳{overview.totalRevenue.toLocaleString()}
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            <div className="bg-base-100 border rounded-xl shadow-sm overflow-x-auto">
-                <div className="p-4 border-b">
-                    <h2 className="text-xl font-semibold">Users & Seller Requests</h2>
+        <DashboardShell
+            role="admin"
+            title="Admin Overview"
+            subtitle="MongoDB aggregation metrics across users, sellers, listings, orders, and revenue."
+        >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+                <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        Total Users
+                    </p>
+                    <p className="mt-2 text-3xl font-bold tabular-nums text-slate-900">
+                        {loading ? "..." : stats.totalUsers}
+                    </p>
                 </div>
 
-                <table className="table w-full">
-                    <thead>
-                        <tr>
-                            <th>Name</th>
-                            <th>Email</th>
-                            <th>Role</th>
-                            <th>Seller Status</th>
-                            <th>Account</th>
-                            <th className="text-right">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {users.map((user) => (
-                            <tr key={user._id}>
-                                <td className="font-medium">{user.name || "—"}</td>
-                                <td>{user.email}</td>
-                                <td>
-                                    <span className="badge badge-outline capitalize">
-                                        {user.role}
-                                    </span>
-                                </td>
-                                <td>
-                                    <span
-                                        className={`badge capitalize ${user.sellerStatus === "approved"
-                                                ? "badge-success"
-                                                : user.sellerStatus === "pending"
-                                                    ? "badge-warning"
-                                                    : user.sellerStatus === "rejected"
-                                                        ? "badge-error"
-                                                        : "badge-ghost"
-                                            }`}
-                                    >
-                                        {user.sellerStatus || "none"}
-                                    </span>
-                                </td>
-                                <td>
-                                    <span
-                                        className={`badge ${user.isBanned ? "badge-error" : "badge-success"
-                                            }`}
-                                    >
-                                        {user.isBanned ? "Banned" : "Active"}
-                                    </span>
-                                </td>
-                                <td className="text-right space-x-2">
-                                    {user.sellerStatus === "pending" && (
-                                        <>
-                                            <button
-                                                disabled={updatingId === user._id}
-                                                onClick={() => handleSellerStatus(user._id, "approved")}
-                                                className="btn btn-xs btn-success"
-                                            >
-                                                Approve
-                                            </button>
-                                            <button
-                                                disabled={updatingId === user._id}
-                                                onClick={() => handleSellerStatus(user._id, "rejected")}
-                                                className="btn btn-xs btn-warning"
-                                            >
-                                                Reject
-                                            </button>
-                                        </>
-                                    )}
-                                    {user.role !== "admin" && (
-                                        <button
-                                            disabled={updatingId === user._id}
-                                            onClick={() =>
-                                                handleToggleBan(user._id, Boolean(user.isBanned))
-                                            }
-                                            className={`btn btn-xs ${user.isBanned ? "btn-info" : "btn-error btn-outline"
-                                                }`}
-                                        >
-                                            {user.isBanned ? "Unban" : "Ban"}
-                                        </button>
-                                    )}
-                                </td>
-                            </tr>
-                        ))}
-                        {users.length === 0 && (
-                            <tr>
-                                <td colSpan={6} className="text-center text-gray-500 py-6">
-                                    No users found.
-                                </td>
-                            </tr>
-                        )}
-                    </tbody>
-                </table>
+                <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        Sellers
+                    </p>
+                    <p className="mt-2 text-3xl font-bold tabular-nums text-slate-900">
+                        {loading ? "..." : stats.totalSellers}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                        {stats.approvedSellers} approved • {stats.pendingSellers} pending
+                    </p>
+                </div>
+
+                <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        Listings
+                    </p>
+                    <p className="mt-2 text-3xl font-bold tabular-nums text-slate-900">
+                        {loading ? "..." : stats.totalListings}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                        {stats.activeListings} active • {stats.pendingListings} pending • {stats.soldListings} sold
+                    </p>
+                </div>
+
+                <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        Total Orders
+                    </p>
+                    <p className="mt-2 text-3xl font-bold tabular-nums text-slate-900">
+                        {loading ? "..." : stats.totalOrders}
+                    </p>
+                </div>
+
+                <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        Total Revenue
+                    </p>
+                    <p className="mt-2 text-3xl font-bold tabular-nums text-emerald-700">
+                        {loading ? "..." : `৳${stats.totalRevenue.toLocaleString()}`}
+                    </p>
+                </div>
             </div>
-        </div>
+
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm lg:col-span-7">
+                    <h2 className="text-base font-semibold text-slate-900">
+                        Monthly Listing &amp; Order Trends
+                    </h2>
+                    {stats.monthlyTrends.length === 0 ? (
+                        <p className="mt-4 text-sm text-slate-500">
+                            No monthly trend buckets returned yet.
+                        </p>
+                    ) : (
+                        <div className="mt-4 space-y-2.5">
+                            {stats.monthlyTrends.map((row) => (
+                                <div
+                                    key={row.month}
+                                    className="flex items-center justify-between rounded-2xl border border-slate-100 px-4 py-3 text-sm"
+                                >
+                                    <span className="font-medium text-slate-800">{row.month}</span>
+                                    <span className="text-xs text-slate-500 tabular-nums">
+                                        Listings: {row.listings || 0} • Orders: {row.orders || 0}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+
+                <div className="space-y-3 rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm lg:col-span-5">
+                    <h2 className="text-base font-semibold text-slate-900">
+                        Moderation Shortcuts
+                    </h2>
+                    <Link
+                        href="/dashboard/admin/sellers"
+                        className="block rounded-2xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                        Review Seller Applications
+                    </Link>
+                    <Link
+                        href="/dashboard/admin/listings"
+                        className="block rounded-2xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                        Moderate Pending Listings
+                    </Link>
+                    <Link
+                        href="/dashboard/admin/transactions"
+                        className="block rounded-2xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                        Inspect Payment Transactions
+                    </Link>
+                </div>
+            </div>
+        </DashboardShell>
     );
 }
