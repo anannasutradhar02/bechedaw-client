@@ -1,11 +1,19 @@
-const IMGBB_API_KEY = process.env.NEXT_PUBLIC_IMGBB_API_KEY;
-
 export async function uploadImageToImgBB(file) {
   if (!file) {
     throw new Error("Please select an image file.");
   }
 
-  if (!IMGBB_API_KEY) {
+  if (!file.type?.startsWith("image/")) {
+    throw new Error("Only image files are allowed.");
+  }
+
+  const maxBytes = 10 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    throw new Error("Image size must be 10MB or smaller.");
+  }
+
+  const apiKey = process.env.NEXT_PUBLIC_IMGBB_API_KEY;
+  if (!apiKey) {
     throw new Error("NEXT_PUBLIC_IMGBB_API_KEY is missing in .env.local.");
   }
 
@@ -13,16 +21,16 @@ export async function uploadImageToImgBB(file) {
   formData.append("image", file);
 
   const res = await fetch(
-    `https://api.imgbb.com/1/upload?key=${encodeURIComponent(IMGBB_API_KEY)}`,
+    `https://api.imgbb.com/1/upload?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
       body: formData,
     }
   );
 
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
 
-  if (!res.ok || !data?.success) {
+  if (!res.ok || !data?.success || !data?.data?.url) {
     throw new Error(data?.error?.message || "ImageBB upload failed.");
   }
 
@@ -31,3 +39,5 @@ export async function uploadImageToImgBB(file) {
     deleteUrl: data.data.delete_url,
   };
 }
+
+export default uploadImageToImgBB;
