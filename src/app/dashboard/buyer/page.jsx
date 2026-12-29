@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api";
-import { getAuthUser, getCurrentUser } from "@/lib/auth";
+import { getAuthUser, getCurrentUser } from "@/lib/auth-client";
 
 export default function BuyerDashboardPage() {
     const router = useRouter();
