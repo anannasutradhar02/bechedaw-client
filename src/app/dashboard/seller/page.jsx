@@ -5,7 +5,9 @@ import { useCallback, useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 import AccountPanel from "@/components/AccountPanel";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const RAW_API_URL =
+    process.env.NEXT_PUBLIC_API_URL || "https://bechedaw-server-fawn.vercel.app";
+const API_URL = String(RAW_API_URL).replace(/\/+$/, "").replace(/\/api$/, "");
 
 function toArray(value, keys = []) {
     if (Array.isArray(value)) return value;
@@ -32,6 +34,7 @@ export default function SellerDashboardPage() {
         loading: true,
     });
     const [busyOrderId, setBusyOrderId] = useState(null);
+    const [busyAction, setBusyAction] = useState("");
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
 
@@ -101,6 +104,7 @@ export default function SellerDashboardPage() {
     const handleQuickShip = async (orderId) => {
         try {
             setBusyOrderId(orderId);
+            setBusyAction("ship");
             setNotice("");
             setError("");
 
@@ -125,6 +129,45 @@ export default function SellerDashboardPage() {
             setError(err instanceof Error ? err.message : "Failed to update shipment.");
         } finally {
             setBusyOrderId(null);
+            setBusyAction("");
+        }
+    };
+
+    const handleRefundOrder = async (orderId) => {
+        const reason = window.prompt(
+            "Refund reason (optional):",
+            "Seller initiated refund"
+        );
+        if (reason === null) return;
+
+        try {
+            setBusyOrderId(orderId);
+            setBusyAction("refund");
+            setNotice("");
+            setError("");
+
+            const res = await fetch(`${API_URL}/api/orders/${orderId}/refund`, {
+                method: "POST",
+                credentials: "include",
+                headers: {
+                    "Content-Type": "application/json",
+                    ...getAuthHeaders(),
+                },
+                body: JSON.stringify({ reason: reason.trim() || "Seller initiated refund" }),
+            });
+
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data?.message || "Failed to refund order.");
+            }
+
+            setNotice("Order refunded and listing availability restored.");
+            await loadDashboardData();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Failed to refund order.");
+        } finally {
+            setBusyOrderId(null);
+            setBusyAction("");
         }
     };
 
@@ -234,8 +277,8 @@ export default function SellerDashboardPage() {
                 <Link
                     href="/dashboard/seller/sales"
                     className={`rounded-3xl border p-5 shadow-sm transition ${!state.loading && pendingShipments > 0
-                            ? "border-amber-300 bg-amber-50/50 hover:bg-amber-50"
-                            : "border-slate-200/80 bg-white hover:bg-slate-50"
+                        ? "border-amber-300 bg-amber-50/50 hover:bg-amber-50"
+                        : "border-slate-200/80 bg-white hover:bg-slate-50"
                         }`}
                 >
                     <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -281,9 +324,14 @@ export default function SellerDashboardPage() {
                                 order.amount ?? order.totalPrice ?? order.total ?? 0
                             );
                             const status = String(order.status || "pending").toLowerCase();
+                            const paymentStatus = String(order.paymentStatus || "unpaid").toLowerCase();
+                            const isBusy = busyOrderId === id;
                             const canShip =
-                                order.paymentStatus === "paid" &&
+                                paymentStatus === "paid" &&
                                 ["pending", "confirmed"].includes(status);
+                            const canRefund =
+                                !["cancelled", "refunded"].includes(status) &&
+                                paymentStatus !== "refunded";
 
                             return (
                                 <div
@@ -295,18 +343,28 @@ export default function SellerDashboardPage() {
                                             {order.listingTitle || order.title || `Order #${String(id).slice(-6)}`}
                                         </p>
                                         <p className="text-xs capitalize text-slate-500">
-                                            Buyer: {order.buyerName || "Buyer"} • {order.paymentStatus || "unpaid"} • {status}
+                                            Buyer: {order.buyerName || "Buyer"} • {paymentStatus} • {status}
                                         </p>
                                     </div>
-                                    <div className="flex items-center gap-3">
+                                    <div className="flex flex-wrap items-center gap-2.5">
                                         {canShip && (
                                             <button
                                                 type="button"
-                                                disabled={busyOrderId === id}
+                                                disabled={isBusy}
                                                 onClick={() => handleQuickShip(id)}
                                                 className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
                                             >
-                                                {busyOrderId === id ? "Shipping..." : "Mark Shipped"}
+                                                {isBusy && busyAction === "ship" ? "Shipping..." : "Mark Shipped"}
+                                            </button>
+                                        )}
+                                        {canRefund && (
+                                            <button
+                                                type="button"
+                                                disabled={isBusy}
+                                                onClick={() => handleRefundOrder(id)}
+                                                className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+                                            >
+                                                {isBusy && busyAction === "refund" ? "Refunding..." : "Refund"}
                                             </button>
                                         )}
                                         <span className="text-sm font-bold tabular-nums text-slate-900">
