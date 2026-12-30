@@ -3,12 +3,16 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
+import OrderReceiptButton from "@/components/OrderReceiptButton";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 function getAuthHeaders() {
     if (typeof window === "undefined") return {};
-    const token = localStorage.getItem("bechedaw_token") || "";
+    const token =
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        "";
     return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -35,7 +39,12 @@ export default function SellerOrdersPage() {
             if (!res.ok) {
                 throw new Error(data?.message || `Failed to load seller orders (${res.status})`);
             }
-            setOrders(Array.isArray(data?.orders) ? data.orders : []);
+            const list = Array.isArray(data?.orders)
+                ? data.orders
+                : Array.isArray(data)
+                    ? data
+                    : [];
+            setOrders(list);
         } catch (err) {
             setOrders([]);
             setError(err instanceof Error ? err.message : "Could not load orders.");
@@ -78,6 +87,7 @@ export default function SellerOrdersPage() {
     return (
         <DashboardShell
             role="seller"
+            requireApprovedSeller
             title="Seller Orders"
             subtitle="Track incoming buyer orders, payment status, and fulfillment stages."
         >
@@ -124,7 +134,12 @@ export default function SellerOrdersPage() {
                                     const amount = Number(
                                         order.amount ?? order.totalPrice ?? order.total ?? 0
                                     );
+                                    const status = String(order.status || "pending").toLowerCase();
                                     const isPaid = order.paymentStatus === "paid";
+                                    const canShip =
+                                        isPaid && ["pending", "confirmed"].includes(status);
+                                    const canDeliver =
+                                        isPaid && ["confirmed", "shipped"].includes(status);
 
                                     return (
                                         <tr key={id} className="hover:bg-slate-50/70">
@@ -141,10 +156,14 @@ export default function SellerOrdersPage() {
                                                 {order.paymentStatus || "unpaid"}
                                             </td>
                                             <td className="px-5 py-4 capitalize text-slate-700">
-                                                {order.status || "pending"}
+                                                {status}
                                             </td>
                                             <td className="space-x-2 px-5 py-4 text-right whitespace-nowrap">
-                                                {isPaid && order.status === "confirmed" && (
+                                                <OrderReceiptButton
+                                                    order={order}
+                                                    onBlockedPopup={(msg) => setNotice(msg)}
+                                                />
+                                                {canShip && (
                                                     <button
                                                         type="button"
                                                         disabled={busyId === id}
@@ -152,6 +171,16 @@ export default function SellerOrdersPage() {
                                                         className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                                                     >
                                                         Mark Shipped
+                                                    </button>
+                                                )}
+                                                {canDeliver && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={busyId === id}
+                                                        onClick={() => updateStatus(id, "delivered")}
+                                                        className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                                    >
+                                                        Mark Delivered
                                                     </button>
                                                 )}
                                                 <Link

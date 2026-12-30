@@ -1,45 +1,66 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
+    ? String(RAW_API_URL).replace(/\/+$/, "")
+    : `${String(RAW_API_URL).replace(/\/+$/, "")}/api`;
 
 function getAuthHeaders() {
     if (typeof window === "undefined") return {};
-    const token = localStorage.getItem("bechedaw_token") || "";
+    const token =
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        "";
     return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 export default function AdminTransactionsPage() {
     const [txns, setTxns] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState("");
 
-    useEffect(() => {
-        let active = true;
-        (async () => {
-            try {
-                const res = await fetch(`${API_URL}/api/admin/transactions`, {
-                    credentials: "include",
-                    cache: "no-store",
-                    headers: getAuthHeaders(),
-                });
-                if (!res.ok) return;
-                const data = await res.json();
-                if (active) setTxns(data.transactions || data || []);
-            } finally {
-                if (active) setLoading(false);
+    const loadTxns = useCallback(async () => {
+        try {
+            setLoading(true);
+            setError("");
+            const res = await fetch(`${API_BASE}/admin/transactions`, {
+                credentials: "include",
+                cache: "no-store",
+                headers: {
+                    ...getAuthHeaders(),
+                    "Cache-Control": "no-cache",
+                },
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data?.message || `Failed to load transactions (${res.status})`);
             }
-        })();
-        return () => {
-            active = false;
-        };
+            const list = Array.isArray(data?.transactions)
+                ? data.transactions
+                : Array.isArray(data)
+                    ? data
+                    : [];
+            setTxns(list);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Failed to load transactions.");
+        } finally {
+            setLoading(false);
+        }
     }, []);
 
-    const totalVolume = txns.reduce(
-        (sum, t) => (t.status === "paid" || t.status === "success" ? sum + Number(t.amount || 0) : sum),
-        0
-    );
+    useEffect(() => {
+        loadTxns();
+    }, [loadTxns]);
+
+    const totalVolume = txns.reduce((sum, t) => {
+        const status = String(t.status || "").toLowerCase();
+        return status === "paid" || status === "success"
+            ? sum + Number(t.amount || 0)
+            : sum;
+    }, 0);
 
     return (
         <DashboardShell
@@ -47,6 +68,19 @@ export default function AdminTransactionsPage() {
             title="Transactions & Revenue"
             subtitle="Audit server-verified payment records, gateways, transaction IDs, and platform totals."
         >
+            {error && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                    <span>{error}</span>
+                    <button
+                        type="button"
+                        onClick={loadTxns}
+                        className="rounded-xl bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800"
+                    >
+                        Retry
+                    </button>
+                </div>
+            )}
+
             <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                     Verified Volume
@@ -94,7 +128,7 @@ export default function AdminTransactionsPage() {
                                                 #{String(t.orderId || "").slice(-8)}
                                             </td>
                                             <td className="px-5 py-4 text-xs text-slate-700">
-                                                {t.buyerName || "Buyer"} → {t.sellerName || "Seller"}
+                                                {t.buyerName || t.buyerEmail || "Buyer"} → {t.sellerName || t.sellerEmail || "Seller"}
                                             </td>
                                             <td className="px-5 py-4 uppercase text-xs font-semibold text-slate-600">
                                                 {t.method || t.gateway || "gateway"}

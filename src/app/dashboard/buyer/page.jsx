@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import DashboardShell from "@/components/DashboardShell";
 import { apiRequest } from "@/lib/api";
 import { getAuthUser, getCurrentUser } from "@/lib/auth-client";
 
@@ -26,7 +27,10 @@ export default function BuyerDashboardPage() {
                 return;
             }
 
-            if (freshUser.role === "seller") {
+            const role = String(freshUser.role || "").toLowerCase();
+            const sellerStatus = String(freshUser.sellerStatus || "").toLowerCase();
+
+            if (role === "admin" || (role === "seller" && sellerStatus === "approved")) {
                 router.replace("/dashboard/seller");
                 return;
             }
@@ -65,43 +69,44 @@ export default function BuyerDashboardPage() {
 
     if (checking) {
         return (
-            <main className="mx-auto max-w-6xl px-6 py-10">
-                <p className="text-sm text-gray-600">Checking buyer access...</p>
-            </main>
+            <DashboardShell
+                role="user"
+                title="Buyer Dashboard"
+                subtitle="Checking buyer access..."
+                user={user}
+            >
+                <div className="h-64 animate-pulse rounded-3xl border border-slate-200 bg-white" />
+            </DashboardShell>
         );
     }
 
     return (
-        <main className="mx-auto max-w-6xl px-6 py-10 space-y-8">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
-                <div>
-                    <h1 className="text-2xl font-bold text-gray-900">Buyer Dashboard</h1>
-                    <p className="text-sm text-gray-600">
-                        Welcome, {user?.name || user?.email} — browse active listings or ask the AI assistant.
-                    </p>
+        <DashboardShell
+            role="user"
+            title="Buyer Dashboard"
+            subtitle={`Welcome, ${user?.name || user?.email} — browse active listings or manage your orders.`}
+            user={user}
+        >
+            <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="w-full max-w-md">
+                    <input
+                        type="text"
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search by title, category, or location..."
+                        className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-slate-900"
+                    />
                 </div>
-                <div className="flex items-center gap-3">
-                    <Link
-                        href="/listings"
-                        className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white hover:bg-gray-800"
-                    >
-                        Browse Marketplace
-                    </Link>
-                </div>
-            </div>
-
-            <div className="max-w-md">
-                <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search by title, category, or location..."
-                    className="w-full rounded-lg border border-gray-300 px-3.5 py-2 text-sm outline-none focus:border-black"
-                />
+                <Link
+                    href="/listings"
+                    className="rounded-2xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+                >
+                    Browse Marketplace
+                </Link>
             </div>
 
             {error ? (
-                <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                <p className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
                     {error}
                 </p>
             ) : null}
@@ -113,9 +118,9 @@ export default function BuyerDashboardPage() {
                         <Link
                             key={item._id}
                             href={`/listings/${item._id}`}
-                            className="group overflow-hidden rounded-xl border bg-white shadow-sm transition hover:shadow"
+                            className="group overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm transition hover:shadow"
                         >
-                            <div className="h-44 w-full bg-gray-100">
+                            <div className="h-44 w-full bg-slate-100">
                                 {img ? (
                                     <img
                                         src={img}
@@ -124,12 +129,14 @@ export default function BuyerDashboardPage() {
                                     />
                                 ) : null}
                             </div>
-                            <div className="p-4 space-y-1">
-                                <h2 className="font-semibold text-gray-900 group-hover:underline">
+                            <div className="space-y-1 p-4">
+                                <h2 className="font-semibold text-slate-900 group-hover:underline">
                                     {item.title}
                                 </h2>
-                                <p className="text-sm font-medium text-gray-800">৳ {item.price}</p>
-                                <p className="text-xs text-gray-500">
+                                <p className="text-sm font-bold tabular-nums text-slate-900">
+                                    ৳{Number(item.price || 0).toLocaleString()}
+                                </p>
+                                <p className="text-xs text-slate-500">
                                     {item.category} {item.location ? `• ${item.location}` : ""}
                                 </p>
                             </div>
@@ -137,6 +144,6 @@ export default function BuyerDashboardPage() {
                     );
                 })}
             </section>
-        </main>
+        </DashboardShell>
     );
 }

@@ -43,6 +43,17 @@ function isValidImageSrc(src) {
   );
 }
 
+function isListingSold(item) {
+  if (!item) return false;
+  const status = String(item?.status || item?.listingStatus || "").toLowerCase();
+  const stock = item?.stock ?? item?.quantity;
+  return (
+    status === "sold" ||
+    Boolean(item?.isSold) ||
+    (stock !== undefined && Number(stock) <= 0)
+  );
+}
+
 function ListingDetailsContent() {
   const { id } = useParams();
   const router = useRouter();
@@ -50,6 +61,7 @@ function ListingDetailsContent() {
 
   const [listing, setListing] = useState(null);
   const [reviews, setReviews] = useState([]);
+  const [currentUser, setCurrentUser] = useState(null);
   const [activeImg, setActiveImg] = useState(0);
   const [brokenImages, setBrokenImages] = useState({});
   const [loading, setLoading] = useState(true);
@@ -80,7 +92,7 @@ function ListingDetailsContent() {
         setReviews(data.reviews || item.reviews || []);
       } catch (err) {
         if (!active) return;
-        setError(err.message || "Listing load kora jayni");
+        setError(err.message || "Failed to load listing.");
       } finally {
         if (active) setLoading(false);
       }
@@ -101,6 +113,15 @@ function ListingDetailsContent() {
 
     const token = getAuthToken();
     if (!token) return;
+
+    apiRequest("/api/auth/me", { token })
+      .then((data) => {
+        if (!active) return;
+        setCurrentUser(data?.user || data || null);
+      })
+      .catch(() => {
+        // Ignore auth profile error on public details view
+      });
 
     apiRequest("/api/wishlist", { token })
       .then((data) => {
@@ -130,6 +151,31 @@ function ListingDetailsContent() {
       : [listing.image, listing.imageUrl, listing.thumbnail];
     return rawList.map((src) => (typeof src === "string" ? src.trim() : "")).filter(isValidImageSrc);
   }, [listing]);
+
+  const trustStats = useMemo(() => {
+    const ratings = reviews
+      .map((r) => Number(r?.rating))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const count = ratings.length || Number(listing?.reviewCount || 0);
+    const avg = ratings.length
+      ? (ratings.reduce((sum, n) => sum + n, 0) / ratings.length).toFixed(1)
+      : listing?.sellerRating
+        ? Number(listing.sellerRating).toFixed(1)
+        : null;
+    return { avg, count };
+  }, [reviews, listing]);
+
+  const isOwnListing = useMemo(() => {
+    if (!listing || !currentUser) return false;
+    const sellerId = String(listing.sellerId || listing.userId || "");
+    const userId = String(currentUser.id || currentUser._id || currentUser.sub || "");
+    if (sellerId && userId && sellerId === userId) return true;
+    const sellerEmail = String(listing.sellerEmail || "").trim().toLowerCase();
+    const userEmail = String(currentUser.email || "").trim().toLowerCase();
+    return Boolean(sellerEmail && userEmail && sellerEmail === userEmail);
+  }, [listing, currentUser]);
+
+  const isSold = useMemo(() => isListingSold(listing), [listing]);
 
   async function handleToggleWishlist() {
     if (!listingId || wishlistLoading) return;
@@ -164,11 +210,17 @@ function ListingDetailsContent() {
       writeLocalWishlist(updatedIds);
 
       setWishlistNotice(
-        confirmed ? "Wishlist-e save hoyeche." : "Wishlist thake remove hoyeche."
+        confirmed
+          ? isOwnListing
+            ? "Bookmarked to your wishlist."
+            : "Saved to your wishlist."
+          : isOwnListing
+            ? "Removed bookmark from your wishlist."
+            : "Removed from your wishlist."
       );
     } catch (err) {
       setWishlisted(previousState);
-      setWishlistNotice(err.message || "Wishlist update kora jayni");
+      setWishlistNotice(err.message || "Failed to update wishlist.");
     } finally {
       setWishlistLoading(false);
     }
@@ -177,6 +229,16 @@ function ListingDetailsContent() {
   async function handleBuyNow(e) {
     e.preventDefault();
     setNotice("");
+
+    if (isSold) {
+      setNotice("This product has already been sold.");
+      return;
+    }
+
+    if (isOwnListing) {
+      setNotice("You cannot purchase your own listing.");
+      return;
+    }
 
     const token = getAuthToken();
     if (!token) {
@@ -201,12 +263,12 @@ function ListingDetailsContent() {
         return;
       }
 
-      setNotice("Order তৈরি হয়েছে! Checkout/Orders পেজে যাওয়া হচ্ছে...");
+      setNotice("Order created! Redirecting to checkout...");
       router.push(
         orderId ? `/dashboard/user/orders/${orderId}` : "/dashboard/user/orders"
       );
     } catch (err) {
-      setNotice(err.message || "Order korte somossa hoyeche");
+      setNotice(err.message || "Failed to place order. Please try again.");
     } finally {
       setBuying(false);
     }
@@ -237,7 +299,7 @@ function ListingDetailsContent() {
               Listing unavailable
             </h1>
             <p className="mt-2 text-sm text-rose-600">
-              {error || "Listing pawa jayni"}
+              {error || "Listing not found."}
             </p>
             <Link
               href="/listings"
@@ -256,14 +318,14 @@ function ListingDetailsContent() {
 
   const isErrorNotice =
     notice &&
-    (notice.toLowerCase().includes("somossa") ||
-      notice.toLowerCase().includes("fail") ||
-      notice.toLowerCase().includes("error"));
+    (notice.toLowerCase().includes("fail") ||
+      notice.toLowerCase().includes("error") ||
+      notice.toLowerCase().includes("cannot") ||
+      notice.toLowerCase().includes("sold"));
 
   const isWishlistError =
     wishlistNotice &&
-    (wishlistNotice.toLowerCase().includes("jayni") ||
-      wishlistNotice.toLowerCase().includes("fail") ||
+    (wishlistNotice.toLowerCase().includes("fail") ||
       wishlistNotice.toLowerCase().includes("error"));
 
   return (
@@ -296,7 +358,8 @@ function ListingDetailsContent() {
                   onError={() =>
                     setBrokenImages((prev) => ({ ...prev, [currentSrc]: true }))
                   }
-                  className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                  className={`h-full w-full object-cover transition-transform duration-700 ${isSold ? "grayscale opacity-80" : "group-hover:scale-105"
+                    }`}
                 />
               ) : (
                 <div className="flex h-full items-center justify-center bg-gradient-to-br from-slate-900 to-emerald-950 text-sm font-medium text-slate-300">
@@ -311,6 +374,11 @@ function ListingDetailsContent() {
                 <span className="rounded-full bg-white/90 px-3.5 py-1 text-xs font-semibold capitalize text-slate-900 backdrop-blur-md">
                   {listing.condition || "used"}
                 </span>
+                {isSold && (
+                  <span className="rounded-full bg-rose-600 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wide text-white shadow-sm">
+                    SOLD
+                  </span>
+                )}
               </div>
               {images.length > 1 && (
                 <span className="absolute bottom-4 right-4 rounded-full border border-white/20 bg-slate-950/65 px-3 py-1 text-[11px] font-semibold text-white backdrop-blur-md tabular-nums">
@@ -327,8 +395,8 @@ function ListingDetailsContent() {
                     type="button"
                     onClick={() => setActiveImg(idx)}
                     className={`h-20 w-24 shrink-0 overflow-hidden rounded-2xl border-2 transition-all ${activeImg === idx
-                        ? "border-emerald-500 ring-2 ring-emerald-500/25"
-                        : "border-slate-200 opacity-70 hover:opacity-100"
+                      ? "border-emerald-500 ring-2 ring-emerald-500/25"
+                      : "border-slate-200 opacity-70 hover:opacity-100"
                       }`}
                   >
                     <img
@@ -349,10 +417,17 @@ function ListingDetailsContent() {
           <div className="lg:col-span-5">
             <div className="space-y-5 rounded-[2rem] border border-slate-200/80 bg-white p-6 shadow-xl shadow-slate-900/5 sm:p-8">
               <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-emerald-700 ring-1 ring-emerald-200/70">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  Verified Listing
-                </span>
+                {isSold ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1 text-rose-700 ring-1 ring-rose-200/80">
+                    <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />
+                    Sold Out
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-emerald-700 ring-1 ring-emerald-200/70">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    Verified Listing
+                  </span>
+                )}
                 <span className="text-slate-500">
                   {listing.location || "Bangladesh"}
                 </span>
@@ -383,9 +458,9 @@ function ListingDetailsContent() {
                   </p>
                 </div>
                 <div className="rounded-2xl border border-slate-200/70 bg-slate-50 p-3.5">
-                  <span className="font-medium text-slate-400">Location</span>
+                  <span className="font-medium text-slate-400">Seller Trust</span>
                   <p className="mt-0.5 font-bold text-slate-900">
-                    {listing.location || "Bangladesh"}
+                    {trustStats.avg ? `${trustStats.avg} ★ (${trustStats.count})` : "New Seller"}
                   </p>
                 </div>
               </div>
@@ -395,61 +470,77 @@ function ListingDetailsContent() {
                 onClick={handleToggleWishlist}
                 disabled={wishlistLoading}
                 className={`w-full rounded-2xl border px-4 py-3 text-sm font-bold transition disabled:opacity-50 ${wishlisted
-                    ? "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                    : "border-slate-200 bg-white text-slate-800 hover:border-rose-300 hover:bg-rose-50/60 hover:text-rose-700"
+                  ? "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                  : "border-slate-200 bg-white text-slate-800 hover:border-rose-300 hover:bg-rose-50/60 hover:text-rose-700"
                   }`}
               >
                 {wishlistLoading
-                  ? "Updating Wishlist..."
+                  ? isOwnListing
+                    ? "Updating Bookmark..."
+                    : "Updating Wishlist..."
                   : wishlisted
-                    ? "♥ Saved in Wishlist"
-                    : "♡ Add to Wishlist"}
+                    ? isOwnListing
+                      ? "♥ Bookmarked Listing"
+                      : "♥ Saved in Wishlist"
+                    : isOwnListing
+                      ? "♡ Bookmark Listing"
+                      : "♡ Add to Wishlist"}
               </button>
 
               {wishlistNotice && (
                 <p
                   className={`rounded-xl px-3.5 py-2 text-xs font-semibold ${isWishlistError
-                      ? "border border-rose-200 bg-rose-50 text-rose-700"
-                      : "border border-emerald-200 bg-emerald-50 text-emerald-700"
+                    ? "border border-rose-200 bg-rose-50 text-rose-700"
+                    : "border border-emerald-200 bg-emerald-50 text-emerald-700"
                     }`}
                 >
                   {wishlistNotice}
                 </p>
               )}
 
-              <form
-                onSubmit={handleBuyNow}
-                className="space-y-3.5 rounded-3xl border border-emerald-200/70 bg-gradient-to-br from-emerald-50/50 to-slate-50 p-5"
-              >
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Shipping Address
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={shippingAddress}
-                  onChange={(e) => setShippingAddress(e.target.value)}
-                  placeholder="House, Road, Area, Dhaka"
-                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-                />
-                <button
-                  type="submit"
-                  disabled={buying}
-                  className="w-full rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-emerald-600/25 transition hover:-translate-y-0.5 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50"
+              {isSold ? (
+                <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-center text-xs font-bold text-rose-800">
+                  This item has already been sold and is no longer available for purchase.
+                </div>
+              ) : isOwnListing ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold text-amber-800">
+                  This is your listing. Purchasing is disabled for the seller.
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleBuyNow}
+                  className="space-y-3.5 rounded-3xl border border-emerald-200/70 bg-gradient-to-br from-emerald-50/50 to-slate-50 p-5"
                 >
-                  {buying ? "Processing..." : "Buy Now →"}
-                </button>
-                {notice && (
-                  <p
-                    className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold ${isErrorNotice
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Shipping Address
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={shippingAddress}
+                    onChange={(e) => setShippingAddress(e.target.value)}
+                    placeholder="House, Road, Area, Dhaka"
+                    className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                  />
+                  <button
+                    type="submit"
+                    disabled={buying}
+                    className="w-full rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-emerald-600/25 transition hover:-translate-y-0.5 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50"
+                  >
+                    {buying ? "Processing..." : "Buy Now →"}
+                  </button>
+                  {notice && (
+                    <p
+                      className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold ${isErrorNotice
                         ? "border border-rose-200 bg-rose-50 text-rose-700"
                         : "border border-emerald-200 bg-emerald-50 text-emerald-700"
-                      }`}
-                  >
-                    {notice}
-                  </p>
-                )}
-              </form>
+                        }`}
+                    >
+                      {notice}
+                    </p>
+                  )}
+                </form>
+              )}
             </div>
           </div>
         </div>
@@ -466,7 +557,7 @@ function ListingDetailsContent() {
           </div>
 
           {reviews.length === 0 ? (
-            <p className="mt-4 text-sm text-slate-500">Ekono kono review nei.</p>
+            <p className="mt-4 text-sm text-slate-500">No reviews yet.</p>
           ) : (
             <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
               {reviews.map((rev, idx) => (

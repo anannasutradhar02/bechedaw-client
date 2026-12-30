@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 import AccountPanel from "@/components/AccountPanel";
 
@@ -18,6 +18,12 @@ function toArray(value, keys = []) {
     return [];
 }
 
+function getAuthHeaders() {
+    if (typeof window === "undefined") return {};
+    const token = localStorage.getItem("bechedaw_token") || "";
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export default function SellerDashboardPage() {
     const [state, setState] = useState({
         user: null,
@@ -25,90 +31,102 @@ export default function SellerDashboardPage() {
         sales: [],
         loading: true,
     });
+    const [busyOrderId, setBusyOrderId] = useState(null);
+    const [notice, setNotice] = useState("");
+    const [error, setError] = useState("");
+
+    const loadDashboardData = useCallback(async () => {
+        try {
+            const headers = getAuthHeaders();
+
+            const [meRes, listingsRes, salesRes] = await Promise.all([
+                fetch(`${API_URL}/api/auth/me`, {
+                    credentials: "include",
+                    cache: "no-store",
+                    headers,
+                }),
+                fetch(`${API_URL}/api/listings/mine`, {
+                    credentials: "include",
+                    cache: "no-store",
+                    headers,
+                }),
+                fetch(`${API_URL}/api/orders/seller-orders`, {
+                    credentials: "include",
+                    cache: "no-store",
+                    headers,
+                }),
+            ]);
+
+            const meJson = meRes.ok ? await meRes.json() : {};
+            const listingsJson = listingsRes.ok ? await listingsRes.json() : {};
+            const salesJson = salesRes.ok ? await salesRes.json() : {};
+
+            let cachedUser = null;
+            if (typeof window !== "undefined") {
+                try {
+                    const raw = localStorage.getItem("bechedaw_user");
+                    if (raw) {
+                        const parsed = JSON.parse(raw);
+                        cachedUser = parsed?.user || parsed || null;
+                    }
+                } catch {
+                    cachedUser = null;
+                }
+            }
+
+            const resolvedUser =
+                meJson?.user || (meJson?.email ? meJson : null) || cachedUser;
+
+            setState({
+                user: resolvedUser,
+                listings: toArray(listingsJson, ["listings", "items"]),
+                sales: toArray(salesJson, ["orders", "sales", "items"]),
+                loading: false,
+            });
+        } catch {
+            setState((prev) => ({ ...prev, loading: false }));
+        }
+    }, []);
 
     useEffect(() => {
         let active = true;
-        (async () => {
-            try {
-                const token =
-                    typeof window !== "undefined"
-                        ? localStorage.getItem("bechedaw_token") || ""
-                        : "";
-                const headers = token ? { Authorization: `Bearer ${token}` } : {};
-
-                const [meRes, sellerListingsRes, sellerSalesRes] = await Promise.all([
-                    fetch(`${API_URL}/api/auth/me`, { credentials: "include", headers }),
-                    fetch(`${API_URL}/api/seller/listings`, { credentials: "include", headers }),
-                    fetch(`${API_URL}/api/seller/sales`, { credentials: "include", headers }),
-                ]);
-
-                const meJson = meRes.ok ? await meRes.json() : {};
-
-                let cachedUser = null;
-                if (typeof window !== "undefined") {
-                    try {
-                        const raw = localStorage.getItem("bechedaw_user");
-                        if (raw) {
-                            const parsed = JSON.parse(raw);
-                            cachedUser = parsed?.user || parsed || null;
-                        }
-                    } catch {
-                        cachedUser = null;
-                    }
-                }
-
-                const resolvedUser =
-                    meJson?.user || (meJson?.email ? meJson : null) || cachedUser;
-
-                let listings = [];
-                if (sellerListingsRes.ok) {
-                    const listingsJson = await sellerListingsRes.json();
-                    listings = toArray(listingsJson, ["listings", "items"]);
-                } else if (resolvedUser?.email) {
-                    const fallbackRes = await fetch(
-                        `${API_URL}/api/listings?sellerEmail=${encodeURIComponent(
-                            resolvedUser.email
-                        )}`,
-                        { credentials: "include", headers }
-                    );
-                    if (fallbackRes.ok) {
-                        const fallbackJson = await fallbackRes.json();
-                        listings = toArray(fallbackJson, ["listings", "items"]);
-                    }
-                }
-
-                let sales = [];
-                if (sellerSalesRes.ok) {
-                    const salesJson = await sellerSalesRes.json();
-                    sales = toArray(salesJson, ["orders", "sales", "items"]);
-                } else {
-                    const fallbackSalesRes = await fetch(`${API_URL}/api/orders/seller-orders`, {
-                        credentials: "include",
-                        headers,
-                    });
-                    if (fallbackSalesRes.ok) {
-                        const fallbackSalesJson = await fallbackSalesRes.json();
-                        sales = toArray(fallbackSalesJson, ["orders", "sales", "items"]);
-                    }
-                }
-
-                if (active) {
-                    setState({
-                        user: resolvedUser,
-                        listings,
-                        sales,
-                        loading: false,
-                    });
-                }
-            } catch {
-                if (active) setState((prev) => ({ ...prev, loading: false }));
-            }
-        })();
-
+        loadDashboardData().catch(() => {
+            if (active) setState((prev) => ({ ...prev, loading: false }));
+        });
         return () => {
             active = false;
         };
-    }, []);
+    }, [loadDashboardData]);
+
+    const handleQuickShip = async (orderId) => {
+        try {
+            setBusyOrderId(orderId);
+            setNotice("");
+            setError("");
+
+            const res = await fetch(`${API_URL}/api/orders/${orderId}/status`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: {
+                    "Content-Type": "application/json",
+                    ...getAuthHeaders(),
+                },
+                body: JSON.stringify({ status: "shipped" }),
+            });
+
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data?.message || "Failed to mark order as shipped.");
+            }
+
+            setNotice("Order marked as shipped.");
+            await loadDashboardData();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Failed to update shipment.");
+        } finally {
+            setBusyOrderId(null);
+        }
+    };
 
     const listings = toArray(state.listings, ["listings", "items"]);
     const sales = toArray(state.sales, ["orders", "sales", "items"]);
@@ -132,9 +150,11 @@ export default function SellerDashboardPage() {
         0
     );
 
-    const pendingShipments = sales.filter(
-        (o) => o?.paymentStatus === "paid" && o?.status === "confirmed"
-    ).length;
+    const pendingShipmentOrders = sales.filter((o) => {
+        const st = String(o?.status || "").toLowerCase();
+        return o?.paymentStatus === "paid" && ["pending", "confirmed"].includes(st);
+    });
+    const pendingShipments = pendingShipmentOrders.length;
 
     return (
         <DashboardShell
@@ -144,6 +164,42 @@ export default function SellerDashboardPage() {
             subtitle="Monitor listings, revenue, pending shipments, and incoming buyer orders."
             user={state.user}
         >
+            {notice && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+                    {notice}
+                </div>
+            )}
+
+            {error && (
+                <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                    {error}
+                </div>
+            )}
+
+            {!state.loading && pendingShipments > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-amber-300 bg-amber-50 px-6 py-4 shadow-sm">
+                    <div className="flex items-center gap-3.5">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-base font-extrabold text-white tabular-nums">
+                            {pendingShipments}
+                        </span>
+                        <div>
+                            <p className="text-sm font-bold text-amber-950">
+                                {pendingShipments} paid {pendingShipments === 1 ? "order" : "orders"} ready to ship
+                            </p>
+                            <p className="text-xs text-amber-800">
+                                Buyers have confirmed payment. Mark them shipped from Recent Orders or My Sales.
+                            </p>
+                        </div>
+                    </div>
+                    <Link
+                        href="/dashboard/seller/sales"
+                        className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-amber-700"
+                    >
+                        Ship Orders
+                    </Link>
+                </div>
+            )}
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
                     <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -175,14 +231,23 @@ export default function SellerDashboardPage() {
                     </p>
                 </div>
 
-                <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                <Link
+                    href="/dashboard/seller/sales"
+                    className={`rounded-3xl border p-5 shadow-sm transition ${!state.loading && pendingShipments > 0
+                            ? "border-amber-300 bg-amber-50/50 hover:bg-amber-50"
+                            : "border-slate-200/80 bg-white hover:bg-slate-50"
+                        }`}
+                >
                     <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                         Pending Shipments
                     </p>
                     <p className="mt-2 text-3xl font-bold tabular-nums text-amber-600">
                         {state.loading ? "..." : pendingShipments}
                     </p>
-                </div>
+                    <p className="mt-1 text-xs font-semibold text-amber-800">
+                        Open My Sales →
+                    </p>
+                </Link>
             </div>
 
             <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm">
@@ -215,22 +280,39 @@ export default function SellerDashboardPage() {
                             const amount = Number(
                                 order.amount ?? order.totalPrice ?? order.total ?? 0
                             );
+                            const status = String(order.status || "pending").toLowerCase();
+                            const canShip =
+                                order.paymentStatus === "paid" &&
+                                ["pending", "confirmed"].includes(status);
+
                             return (
                                 <div
                                     key={id}
-                                    className="flex items-center justify-between rounded-2xl border border-slate-100 p-3.5"
+                                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-100 p-3.5"
                                 >
                                     <div>
                                         <p className="text-sm font-medium text-slate-900">
                                             {order.listingTitle || order.title || `Order #${String(id).slice(-6)}`}
                                         </p>
                                         <p className="text-xs capitalize text-slate-500">
-                                            Buyer: {order.buyerName || "Buyer"} • {order.paymentStatus || "unpaid"} • {order.status || "pending"}
+                                            Buyer: {order.buyerName || "Buyer"} • {order.paymentStatus || "unpaid"} • {status}
                                         </p>
                                     </div>
-                                    <span className="text-sm font-bold tabular-nums text-slate-900">
-                                        ৳{amount.toLocaleString()}
-                                    </span>
+                                    <div className="flex items-center gap-3">
+                                        {canShip && (
+                                            <button
+                                                type="button"
+                                                disabled={busyOrderId === id}
+                                                onClick={() => handleQuickShip(id)}
+                                                className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                                            >
+                                                {busyOrderId === id ? "Shipping..." : "Mark Shipped"}
+                                            </button>
+                                        )}
+                                        <span className="text-sm font-bold tabular-nums text-slate-900">
+                                            ৳{amount.toLocaleString()}
+                                        </span>
+                                    </div>
                                 </div>
                             );
                         })

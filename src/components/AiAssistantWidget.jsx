@@ -2,13 +2,25 @@
 
 import { useState } from "react";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
+    ? String(RAW_API_URL).replace(/\/+$/, "")
+    : `${String(RAW_API_URL).replace(/\/+$/, "")}/api`;
 
 const STARTER_PROMPTS = [
     "Budget-friendly phones under ৳15,000?",
     "Any laptops in Dhaka right now?",
     "Show me approved furniture listings",
 ];
+
+function getAuthHeaders() {
+    if (typeof window === "undefined") return {};
+    const token =
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        "";
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export default function AiChatWidget() {
     const [open, setOpen] = useState(false);
@@ -30,9 +42,12 @@ export default function AiChatWidget() {
         setSending(true);
 
         try {
-            const res = await fetch(`${API_URL}/api/ai/chat`, {
+            const res = await fetch(`${API_BASE}/ai/chat`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                    "Content-Type": "application/json",
+                    ...getAuthHeaders(),
+                },
                 credentials: "include",
                 body: JSON.stringify({ message: trimmed }),
             });
@@ -101,8 +116,8 @@ export default function AiChatWidget() {
                             >
                                 <div
                                     className={`max-w-[85%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs ${msg.role === "user"
-                                        ? "bg-slate-900 text-white"
-                                        : "border border-slate-200/80 bg-white text-slate-800"
+                                            ? "bg-slate-900 text-white"
+                                            : "border border-slate-200/80 bg-white text-slate-800"
                                         }`}
                                 >
                                     {msg.text}

@@ -12,30 +12,78 @@ const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
 const REGISTER_IMAGE =
     "https://images.unsplash.com/photo-1556742502-ec7c0e9f34b1?auto=format&fit=crop&w=1200&q=85";
 
+const PASSWORD_POLICY_REGEX = /^(?=.*[a-z])(?=.*[A-Z]).{6,}$/;
+
 export default function RegisterPage() {
     const router = useRouter();
-    const [form, setForm] = useState({ name: "", email: "", password: "" });
+    const [form, setForm] = useState({
+        name: "",
+        email: "",
+        password: "",
+        image: "",
+        accountType: "buyer", // "buyer" | "seller"
+        shopName: "",
+        phone: "",
+    });
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [notice, setNotice] = useState("");
 
     const handleGoogleSignup = () => {
-        window.location.href = `${API_BASE}/auth/google`;
+        const intent = form.accountType === "seller" ? "?intent=seller" : "";
+        window.location.href = `${API_BASE}/auth/google${intent}`;
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
         setError("");
+        setNotice("");
+
+        if (!PASSWORD_POLICY_REGEX.test(form.password)) {
+            setError(
+                "Password must be at least 6 characters and contain at least one uppercase and one lowercase letter."
+            );
+            return;
+        }
+
         setLoading(true);
+
+        const wantsSeller = form.accountType === "seller";
+        const payload = {
+            name: form.name.trim(),
+            email: form.email.trim(),
+            password: form.password,
+            image: form.image.trim(),
+            role: wantsSeller ? "seller" : "user",
+            accountType: wantsSeller ? "seller" : "user",
+            sellerStatus: wantsSeller ? "pending" : "none",
+            ...(wantsSeller
+                ? {
+                    shopName: form.shopName.trim(),
+                    phone: form.phone.trim(),
+                }
+                : {}),
+        };
+
         try {
             const res = await fetch(`${API_BASE}/auth/register`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 credentials: "include",
-                body: JSON.stringify(form),
+                body: JSON.stringify(payload),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.message || "Registration failed");
-            router.push("/login");
+
+            if (wantsSeller) {
+                setNotice(
+                    "Seller account created with pending status. Please log in; admin approval is required before creating listings."
+                );
+                setTimeout(() => router.push("/login?seller=pending"), 1200);
+            } else {
+                setNotice("Account created successfully! Redirecting to login...");
+                setTimeout(() => router.push("/login"), 800);
+            }
         } catch (err) {
             setError(err.message || "Could not create account");
         } finally {
@@ -69,7 +117,8 @@ export default function RegisterPage() {
                             Buy smarter or turn pre-owned gear into cash.
                         </h2>
                         <p className="text-sm text-slate-300">
-                            Create your free account and upgrade to a verified seller anytime.
+                            Register as a buyer or apply as a seller—verified sellers go
+                            through admin review before publishing listings.
                         </p>
                     </div>
                 </div>
@@ -80,7 +129,10 @@ export default function RegisterPage() {
                     </h1>
                     <p className="mt-1.5 text-sm text-slate-500">
                         Already have an account?{" "}
-                        <Link href="/login" className="font-semibold text-emerald-600 hover:underline">
+                        <Link
+                            href="/login"
+                            className="font-semibold text-emerald-600 hover:underline"
+                        >
                             Sign in
                         </Link>
                     </p>
@@ -88,6 +140,12 @@ export default function RegisterPage() {
                     {error && (
                         <div className="mt-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
                             {error}
+                        </div>
+                    )}
+
+                    {notice && (
+                        <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+                            {notice}
                         </div>
                     )}
 
@@ -124,6 +182,33 @@ export default function RegisterPage() {
                     </div>
 
                     <form onSubmit={handleSubmit} className="space-y-4">
+                        <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-1.5">
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setForm((prev) => ({ ...prev, accountType: "buyer" }))
+                                }
+                                className={`rounded-xl py-2.5 text-xs font-bold transition ${form.accountType === "buyer"
+                                        ? "bg-white text-slate-900 shadow-xs ring-1 ring-slate-200"
+                                        : "text-slate-600 hover:text-slate-900"
+                                    }`}
+                            >
+                                Buy Pre-Owned
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setForm((prev) => ({ ...prev, accountType: "seller" }))
+                                }
+                                className={`rounded-xl py-2.5 text-xs font-bold transition ${form.accountType === "seller"
+                                        ? "bg-emerald-600 text-white shadow-xs"
+                                        : "text-slate-600 hover:text-slate-900"
+                                    }`}
+                            >
+                                I want to Sell
+                            </button>
+                        </div>
+
                         <div>
                             <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                                 Full Name
@@ -154,6 +239,58 @@ export default function RegisterPage() {
 
                         <div>
                             <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                                Profile Image URL <span className="text-slate-400">(optional)</span>
+                            </label>
+                            <input
+                                type="url"
+                                value={form.image}
+                                onChange={(e) => setForm({ ...form, image: e.target.value })}
+                                placeholder="https://example.com/avatar.jpg"
+                                className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+                            />
+                        </div>
+
+                        {form.accountType === "seller" && (
+                            <div className="grid grid-cols-1 gap-3 rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 sm:grid-cols-2">
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                                        Shop / Store Name
+                                    </label>
+                                    <input
+                                        type="text"
+                                        required
+                                        value={form.shopName}
+                                        onChange={(e) =>
+                                            setForm({ ...form, shopName: e.target.value })
+                                        }
+                                        placeholder="e.g. Dhaka Gear Hub"
+                                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-emerald-500"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                                        Phone Number
+                                    </label>
+                                    <input
+                                        type="tel"
+                                        required
+                                        value={form.phone}
+                                        onChange={(e) =>
+                                            setForm({ ...form, phone: e.target.value })
+                                        }
+                                        placeholder="01XXXXXXXXX"
+                                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-emerald-500"
+                                    />
+                                </div>
+                                <p className="text-[11px] text-emerald-800 sm:col-span-2">
+                                    Account will start as <strong>Seller (pending)</strong> until
+                                    admin approval.
+                                </p>
+                            </div>
+                        )}
+
+                        <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                                 Password
                             </label>
                             <input
@@ -162,7 +299,7 @@ export default function RegisterPage() {
                                 minLength={6}
                                 value={form.password}
                                 onChange={(e) => setForm({ ...form, password: e.target.value })}
-                                placeholder="At least 6 characters"
+                                placeholder="Min 6 chars, uppercase & lowercase"
                                 className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
                             />
                         </div>
@@ -172,7 +309,11 @@ export default function RegisterPage() {
                             disabled={loading}
                             className="w-full rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-emerald-600/25 transition hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60"
                         >
-                            {loading ? "Creating account..." : "Create Account →"}
+                            {loading
+                                ? "Creating account..."
+                                : form.accountType === "seller"
+                                    ? "Apply as Seller →"
+                                    : "Create Account →"}
                         </button>
                     </form>
                 </div>

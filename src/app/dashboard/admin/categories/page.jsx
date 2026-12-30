@@ -1,9 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
+    ? String(RAW_API_URL).replace(/\/+$/, "")
+    : `${String(RAW_API_URL).replace(/\/+$/, "")}/api`;
+
+function getAuthHeaders() {
+    if (typeof window === "undefined") return {};
+    const token =
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        "";
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export default function AdminCategoriesPage() {
     const [categories, setCategories] = useState([]);
@@ -18,23 +30,38 @@ export default function AdminCategoriesPage() {
         isActive: true,
     });
 
-    const loadCategories = async () => {
+    const loadCategories = useCallback(async () => {
         try {
             setLoading(true);
-            const res = await fetch(`${API_URL}/api/categories`, {
+            setError("");
+            const res = await fetch(`${API_BASE}/categories`, {
                 credentials: "include",
+                cache: "no-store",
+                headers: {
+                    ...getAuthHeaders(),
+                    "Cache-Control": "no-cache",
+                },
             });
-            if (!res.ok) return;
-            const data = await res.json();
-            setCategories(data.categories || data || []);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data?.message || `Failed to load categories (${res.status})`);
+            }
+            const list = Array.isArray(data?.categories)
+                ? data.categories
+                : Array.isArray(data)
+                    ? data
+                    : [];
+            setCategories(list);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Failed to load categories.");
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
     useEffect(() => {
         loadCategories();
-    }, []);
+    }, [loadCategories]);
 
     const handleCreate = async (e) => {
         e.preventDefault();
@@ -42,13 +69,16 @@ export default function AdminCategoriesPage() {
         setNotice("");
         try {
             setSaving(true);
-            const res = await fetch(`${API_URL}/api/admin/categories`, {
+            const res = await fetch(`${API_BASE}/admin/categories`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                    "Content-Type": "application/json",
+                    ...getAuthHeaders(),
+                },
                 credentials: "include",
                 body: JSON.stringify(form),
             });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.message || "Could not create category.");
             setForm({ name: "", description: "", image: "", isActive: true });
             setNotice("Category added.");
@@ -63,15 +93,23 @@ export default function AdminCategoriesPage() {
     const toggleActive = async (cat) => {
         const id = cat._id || cat.id;
         setError("");
-        const res = await fetch(`${API_URL}/api/admin/categories/${id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            credentials: "include",
-            body: JSON.stringify({ isActive: !cat.isActive }),
-        });
-        if (res.ok) {
+        setNotice("");
+        try {
+            const res = await fetch(`${API_BASE}/admin/categories/${id}`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    ...getAuthHeaders(),
+                },
+                credentials: "include",
+                body: JSON.stringify({ isActive: !cat.isActive }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || "Could not update category.");
             setNotice("Category status updated.");
             await loadCategories();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Update failed.");
         }
     };
 
@@ -79,17 +117,21 @@ export default function AdminCategoriesPage() {
         const id = cat._id || cat.id;
         setError("");
         setNotice("");
-        const res = await fetch(`${API_URL}/api/admin/categories/${id}`, {
-            method: "DELETE",
-            credentials: "include",
-        });
-        const data = await res.json();
-        if (!res.ok) {
-            setError(data.message || "Cannot delete category with attached listings.");
-            return;
+        try {
+            const res = await fetch(`${API_BASE}/admin/categories/${id}`, {
+                method: "DELETE",
+                credentials: "include",
+                headers: getAuthHeaders(),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.message || "Cannot delete category with attached listings.");
+            }
+            setNotice("Category deleted.");
+            await loadCategories();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Delete failed.");
         }
-        setNotice("Category deleted.");
-        await loadCategories();
     };
 
     return (

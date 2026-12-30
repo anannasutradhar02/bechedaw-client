@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
+import OrderReceiptButton from "@/components/OrderReceiptButton";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -206,7 +207,8 @@ export default function UserOrdersPage() {
                                     const isPaid = order.paymentStatus === "paid";
                                     const isCancelled = order.status === "cancelled";
                                     const canCancel = !isPaid && !isCancelled;
-                                    const canDeliver = order.status === "shipped" && isPaid;
+                                    const canDeliver =
+                                        ["confirmed", "shipped"].includes(order.status) && isPaid;
 
                                     return (
                                         <tr key={id} className="hover:bg-slate-50/70">
@@ -225,10 +227,10 @@ export default function UserOrdersPage() {
                                             <td className="px-5 py-4 capitalize text-slate-700">
                                                 <span
                                                     className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${isCancelled
-                                                            ? "bg-rose-50 text-rose-700"
-                                                            : isPaid
-                                                                ? "bg-emerald-50 text-emerald-700"
-                                                                : "bg-amber-50 text-amber-700"
+                                                        ? "bg-rose-50 text-rose-700"
+                                                        : isPaid
+                                                            ? "bg-emerald-50 text-emerald-700"
+                                                            : "bg-amber-50 text-amber-700"
                                                         }`}
                                                 >
                                                     {order.status || "pending"}
@@ -261,16 +263,10 @@ export default function UserOrdersPage() {
                                                         Cancel
                                                     </button>
                                                 )}
-                                                {isPaid && (
-                                                    <a
-                                                        href={`${API_URL}/api/orders/${id}/receipt`}
-                                                        target="_blank"
-                                                        rel="noreferrer"
-                                                        className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                                                    >
-                                                        Receipt
-                                                    </a>
-                                                )}
+                                                <OrderReceiptButton
+                                                    order={order}
+                                                    onBlockedPopup={(msg) => setNotice(msg)}
+                                                />
                                                 {canDeliver && (
                                                     <button
                                                         type="button"

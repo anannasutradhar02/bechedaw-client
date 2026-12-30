@@ -12,18 +12,35 @@ const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
 const AUTH_IMAGE =
   "https://images.unsplash.com/photo-1556740738-b6a63e27c4df?auto=format&fit=crop&w=1200&q=85";
 
+function decodeBase64Url(input) {
+  const normalized = input.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized.padEnd(
+    normalized.length + ((4 - (normalized.length % 4)) % 4),
+    "="
+  );
+  return atob(padded);
+}
+
 function LoginContent() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const oauthError = params.get("error");
     const oauthPayload = params.get("oauth");
+    const sellerPending = params.get("seller") === "pending";
+
+    if (sellerPending) {
+      setNotice(
+        "Your seller account is pending admin approval. You can sign in to view your status."
+      );
+    }
 
     if (oauthError) {
       setError(oauthError);
@@ -32,10 +49,14 @@ function LoginContent() {
 
     if (oauthPayload) {
       try {
-        const parsed = JSON.parse(atob(oauthPayload.replace(/-/g, "+").replace(/_/g, "/")));
+        const parsed = JSON.parse(decodeBase64Url(oauthPayload));
         if (parsed?.token) localStorage.setItem("bechedaw_token", parsed.token);
-        if (parsed?.user) localStorage.setItem("bechedaw_user", JSON.stringify(parsed.user));
+        if (parsed?.user) {
+          localStorage.setItem("bechedaw_user", JSON.stringify(parsed.user));
+        }
         window.dispatchEvent(new Event("bechedaw-auth-change"));
+
+        window.history.replaceState({}, "", "/login");
 
         const role = parsed?.user?.role;
         router.replace(
@@ -59,6 +80,7 @@ function LoginContent() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    setNotice("");
     setLoading(true);
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
@@ -131,6 +153,12 @@ function LoginContent() {
               Create an account
             </Link>
           </p>
+
+          {notice && (
+            <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
+              {notice}
+            </div>
+          )}
 
           {error && (
             <div className="mt-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">

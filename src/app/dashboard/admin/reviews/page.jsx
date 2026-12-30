@@ -1,48 +1,78 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
+    ? String(RAW_API_URL).replace(/\/+$/, "")
+    : `${String(RAW_API_URL).replace(/\/+$/, "")}/api`;
+
+function getAuthHeaders() {
+    if (typeof window === "undefined") return {};
+    const token =
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        "";
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export default function AdminReviewsPage() {
     const [reviews, setReviews] = useState([]);
     const [loading, setLoading] = useState(true);
     const [busyId, setBusyId] = useState(null);
     const [notice, setNotice] = useState("");
+    const [error, setError] = useState("");
 
-    const loadReviews = async () => {
+    const loadReviews = useCallback(async () => {
         try {
             setLoading(true);
-            const res = await fetch(`${API_URL}/api/admin/reviews`, {
+            setError("");
+            const res = await fetch(`${API_BASE}/admin/reviews`, {
                 credentials: "include",
+                cache: "no-store",
+                headers: {
+                    ...getAuthHeaders(),
+                    "Cache-Control": "no-cache",
+                },
             });
-            if (!res.ok) return;
-            const data = await res.json();
-            setReviews(data.reviews || data || []);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data?.message || `Failed to load reviews (${res.status})`);
+            }
+            const list = Array.isArray(data?.reviews)
+                ? data.reviews
+                : Array.isArray(data)
+                    ? data
+                    : [];
+            setReviews(list);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Failed to load reviews.");
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
     useEffect(() => {
         loadReviews();
-    }, []);
+    }, [loadReviews]);
 
     const removeReview = async (id) => {
         try {
             setBusyId(id);
             setNotice("");
-            const res = await fetch(`${API_URL}/api/admin/reviews/${id}`, {
+            setError("");
+            const res = await fetch(`${API_BASE}/admin/reviews/${id}`, {
                 method: "DELETE",
                 credentials: "include",
+                headers: getAuthHeaders(),
             });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.message || "Could not remove review.");
             setNotice("Review removed.");
             await loadReviews();
         } catch (err) {
-            setNotice(err instanceof Error ? err.message : "Delete failed.");
+            setError(err instanceof Error ? err.message : "Delete failed.");
         } finally {
             setBusyId(null);
         }
@@ -57,6 +87,18 @@ export default function AdminReviewsPage() {
             {notice && (
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
                     {notice}
+                </div>
+            )}
+            {error && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                    <span>{error}</span>
+                    <button
+                        type="button"
+                        onClick={loadReviews}
+                        className="rounded-xl bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800"
+                    >
+                        Retry
+                    </button>
                 </div>
             )}
 

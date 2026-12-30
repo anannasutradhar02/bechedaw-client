@@ -1,15 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-const FILTERS = ["all", "pending", "approved", "active", "rejected", "sold"];
+const FILTERS = ["all", "pending", "active", "inactive", "rejected", "sold"];
 
 function getAuthHeaders() {
     if (typeof window === "undefined") return {};
-    const token = localStorage.getItem("bechedaw_token") || "";
+    const token =
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        "";
     return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -33,6 +36,13 @@ function toArray(payload) {
         if (Array.isArray(payload.data)) return payload.data;
     }
     return [];
+}
+
+function normalizeStatus(item) {
+    const st = String(item?.status || "pending").toLowerCase();
+    // Legacy approved records are treated as live active listings
+    if (st === "approved") return "active";
+    return st;
 }
 
 export default function SellerListingsPage() {
@@ -73,15 +83,17 @@ export default function SellerListingsPage() {
             setError("");
             const headers = getAuthHeaders();
 
-            let res = await fetch(`${API_URL}/api/seller/listings`, {
+            let res = await fetch(`${API_URL}/api/listings/mine`, {
                 credentials: "include",
-                headers,
+                cache: "no-store",
+                headers: { ...headers, "Cache-Control": "no-cache" },
             });
 
             if (res.status === 404) {
                 res = await fetch(`${API_URL}/api/listings?mine=true`, {
                     credentials: "include",
-                    headers,
+                    cache: "no-store",
+                    headers: { ...headers, "Cache-Control": "no-cache" },
                 });
             }
 
@@ -99,29 +111,7 @@ export default function SellerListingsPage() {
                 );
             }
 
-            let items = toArray(data);
-
-            const activeUser = readCachedUser() || currentUser;
-            if (
-                items.length > 0 &&
-                activeUser &&
-                !Array.isArray(data) &&
-                !data?.listings &&
-                !data?.items
-            ) {
-                const uid = String(activeUser._id || activeUser.id || "");
-                const email = String(activeUser.email || "").toLowerCase();
-                items = items.filter((item) => {
-                    const itemSellerId = String(
-                        item?.sellerId || item?.userId || item?.ownerId || ""
-                    );
-                    const itemSellerEmail = String(
-                        item?.sellerEmail || item?.email || ""
-                    ).toLowerCase();
-                    return (uid && itemSellerId === uid) || (email && itemSellerEmail === email);
-                });
-            }
-
+            const items = toArray(data);
             setListings(items);
         } catch (err) {
             setListings([]);
@@ -131,7 +121,7 @@ export default function SellerListingsPage() {
         } finally {
             setLoading(false);
         }
-    }, [currentUser]);
+    }, []);
 
     useEffect(() => {
         loadUser();
@@ -141,11 +131,48 @@ export default function SellerListingsPage() {
         loadListings();
     }, [loadListings]);
 
+    const handleToggleActive = async (item) => {
+        const id = item._id || item.id;
+        const currentStatus = normalizeStatus(item);
+        const nextStatus = currentStatus === "active" ? "inactive" : "active";
+
+        try {
+            setBusyId(id);
+            setNotice("");
+            setError("");
+
+            const res = await fetch(`${API_URL}/api/listings/${id}/toggle-active`, {
+                method: "PATCH",
+                credentials: "include",
+                headers: getAuthHeaders(),
+            });
+
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data?.message || "Failed to update listing status.");
+            }
+
+            setNotice(
+                nextStatus === "inactive"
+                    ? "Listing paused (inactive). Buyers will not see it until reactivated."
+                    : "Listing is now active and visible to buyers."
+            );
+            await loadListings();
+        } catch (err) {
+            setError(
+                err instanceof Error ? err.message : "Failed to update listing status."
+            );
+        } finally {
+            setBusyId(null);
+        }
+    };
+
     const handleDelete = async (id) => {
         try {
             setBusyId(id);
             setNotice("");
-            const res = await fetch(`${API_URL}/api/seller/listings/${id}`, {
+            setError("");
+            const res = await fetch(`${API_URL}/api/listings/${id}`, {
                 method: "DELETE",
                 credentials: "include",
                 headers: getAuthHeaders(),
@@ -154,7 +181,7 @@ export default function SellerListingsPage() {
             if (!res.ok) {
                 throw new Error(data?.message || "Failed to delete listing.");
             }
-            setNotice("Listing deleted.");
+            setNotice("Listing deleted. Historical orders remain intact.");
             await loadListings();
         } catch (err) {
             setError(err instanceof Error ? err.message : "Failed to delete listing.");
@@ -163,37 +190,66 @@ export default function SellerListingsPage() {
         }
     };
 
+    const statusCounts = useMemo(() => {
+        const counts = {
+            all: listings.length,
+            pending: 0,
+            active: 0,
+            inactive: 0,
+            rejected: 0,
+            sold: 0,
+        };
+
+        for (const item of listings) {
+            const st = normalizeStatus(item);
+            if (st in counts && st !== "all") {
+                counts[st] += 1;
+            }
+        }
+
+        return counts;
+    }, [listings]);
+
     const filteredListings =
         filter === "all"
             ? listings
-            : listings.filter(
-                (item) =>
-                    String(item?.status || "pending").toLowerCase() === filter
-            );
+            : listings.filter((item) => normalizeStatus(item) === filter);
 
     return (
         <DashboardShell
             role="seller"
             requireApprovedSeller
             title="My Listings"
-            subtitle="Manage your published, pending, and sold items."
+            subtitle="Manage your active, inactive, pending, and sold items."
             user={currentUser}
         >
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-2">
-                    {FILTERS.map((f) => (
-                        <button
-                            key={f}
-                            type="button"
-                            onClick={() => setFilter(f)}
-                            className={`rounded-full px-4 py-1.5 text-xs font-semibold capitalize ${filter === f
+                    {FILTERS.map((f) => {
+                        const active = filter === f;
+                        const count = statusCounts[f] ?? 0;
+                        return (
+                            <button
+                                key={f}
+                                type="button"
+                                onClick={() => setFilter(f)}
+                                className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold capitalize transition ${active
                                     ? "bg-slate-900 text-white"
                                     : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                                }`}
-                        >
-                            {f}
-                        </button>
-                    ))}
+                                    }`}
+                            >
+                                <span>{f}</span>
+                                <span
+                                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${active
+                                        ? "bg-white/20 text-white"
+                                        : "bg-slate-100 text-slate-700"
+                                        }`}
+                                >
+                                    {loading ? "—" : count}
+                                </span>
+                            </button>
+                        );
+                    })}
                 </div>
 
                 <Link
@@ -232,6 +288,8 @@ export default function SellerListingsPage() {
                                 <th className="px-5 py-3.5">Category</th>
                                 <th className="px-5 py-3.5">Price</th>
                                 <th className="px-5 py-3.5">Status</th>
+                                <th className="px-5 py-3.5">Views</th>
+                                <th className="px-5 py-3.5">Created</th>
                                 <th className="px-5 py-3.5 text-right">Actions</th>
                             </tr>
                         </thead>
@@ -239,7 +297,7 @@ export default function SellerListingsPage() {
                             {loading ? (
                                 <tr>
                                     <td
-                                        colSpan={5}
+                                        colSpan={7}
                                         className="px-5 py-8 text-center text-slate-400"
                                     >
                                         Loading your listings...
@@ -248,7 +306,7 @@ export default function SellerListingsPage() {
                             ) : filteredListings.length === 0 ? (
                                 <tr>
                                     <td
-                                        colSpan={5}
+                                        colSpan={7}
                                         className="px-5 py-8 text-center text-slate-500"
                                     >
                                         No listings found in this tab.
@@ -257,7 +315,9 @@ export default function SellerListingsPage() {
                             ) : (
                                 filteredListings.map((item) => {
                                     const id = item._id || item.id;
-                                    const status = String(item?.status || "pending").toLowerCase();
+                                    const status = normalizeStatus(item);
+                                    const canToggle =
+                                        status === "active" || status === "inactive";
                                     return (
                                         <tr key={id} className="hover:bg-slate-50/70">
                                             <td className="px-5 py-4">
@@ -277,6 +337,14 @@ export default function SellerListingsPage() {
                                             <td className="px-5 py-4 capitalize text-slate-700">
                                                 {status}
                                             </td>
+                                            <td className="px-5 py-4 tabular-nums text-slate-600">
+                                                {Number(item.views ?? item.viewCount ?? 0)}
+                                            </td>
+                                            <td className="px-5 py-4 text-xs text-slate-500">
+                                                {item.createdAt
+                                                    ? new Date(item.createdAt).toLocaleDateString()
+                                                    : "—"}
+                                            </td>
                                             <td className="space-x-2 px-5 py-4 text-right whitespace-nowrap">
                                                 <Link
                                                     href={`/listings/${id}`}
@@ -284,6 +352,27 @@ export default function SellerListingsPage() {
                                                 >
                                                     View
                                                 </Link>
+                                                <Link
+                                                    href={`/dashboard/seller/listings/${id}/edit`}
+                                                    className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                                >
+                                                    Edit
+                                                </Link>
+                                                {canToggle && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={busyId === id}
+                                                        onClick={() => handleToggleActive(item)}
+                                                        className={`rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50 ${status === "active"
+                                                            ? "border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                                            : "border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                                            }`}
+                                                    >
+                                                        {status === "active"
+                                                            ? "Set Inactive"
+                                                            : "Activate"}
+                                                    </button>
+                                                )}
                                                 <button
                                                     type="button"
                                                     disabled={busyId === id}

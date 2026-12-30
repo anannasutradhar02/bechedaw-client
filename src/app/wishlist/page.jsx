@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import DashboardShell from "@/components/DashboardShell";
 import { apiRequest } from "@/lib/api";
 
 const LOCAL_WISHLIST_KEY = "bechedaw_wishlist_ids";
@@ -15,6 +16,25 @@ function getAuthToken() {
         localStorage.getItem("token") ||
         ""
     );
+}
+
+function readCachedUser() {
+    if (typeof window === "undefined") return null;
+    try {
+        const raw = localStorage.getItem("bechedaw_user");
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed?.user || parsed || null;
+    } catch {
+        return null;
+    }
+}
+
+function resolveShellRole(user) {
+    const role = String(user?.role || "").toLowerCase();
+    if (role === "admin") return "admin";
+    if (role === "seller") return "seller";
+    return "user";
 }
 
 function readLocalWishlist() {
@@ -45,7 +65,18 @@ function getListingImage(item) {
     return valid ? valid.trim() : FALLBACK_IMAGE;
 }
 
+function isItemSold(item) {
+    const status = String(item?.status || item?.listingStatus || "").toLowerCase();
+    const stock = item?.stock ?? item?.quantity;
+    return (
+        status === "sold" ||
+        Boolean(item?.isSold) ||
+        (stock !== undefined && Number(stock) <= 0)
+    );
+}
+
 export default function WishlistPage() {
+    const [currentUser, setCurrentUser] = useState(() => readCachedUser());
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -54,7 +85,7 @@ export default function WishlistPage() {
     const [orderingId, setOrderingId] = useState(null);
     const [addresses, setAddresses] = useState({});
 
-    async function loadWishlist() {
+    async function loadUserAndWishlist() {
         setLoading(true);
         setError("");
 
@@ -63,6 +94,19 @@ export default function WishlistPage() {
 
         try {
             if (token) {
+                try {
+                    const meData = await apiRequest("/api/auth/me", { token });
+                    const freshUser = meData?.user || (meData?.email ? meData : null);
+                    if (freshUser) {
+                        setCurrentUser(freshUser);
+                        if (typeof window !== "undefined") {
+                            localStorage.setItem("bechedaw_user", JSON.stringify(freshUser));
+                        }
+                    }
+                } catch {
+                    // Keep cached user if /auth/me fails transiently
+                }
+
                 const data = await apiRequest("/api/wishlist", { token });
                 const serverListings = Array.isArray(data?.listings) ? data.listings : [];
                 const entries = Array.isArray(data?.wishlist) ? data.wishlist : [];
@@ -108,7 +152,7 @@ export default function WishlistPage() {
     }
 
     useEffect(() => {
-        loadWishlist();
+        loadUserAndWishlist();
     }, []);
 
     async function handleRemove(listingId) {
@@ -143,6 +187,11 @@ export default function WishlistPage() {
     }
 
     async function handleOrder(item) {
+        if (isItemSold(item)) {
+            setNotice(`"${item.title}" is already sold.`);
+            return;
+        }
+
         const id = String(item._id || item.id);
         const token = getAuthToken();
         const shippingAddress = (addresses[id] || "").trim();
@@ -179,16 +228,21 @@ export default function WishlistPage() {
     }
 
     return (
-        <section className="min-h-screen bg-slate-50 py-10 text-slate-900">
-            <div className="mx-auto max-w-6xl space-y-6 px-4 sm:px-6 lg:px-8">
+        <DashboardShell
+            role={resolveShellRole(currentUser)}
+            title="My Wishlist"
+            subtitle="Save products you like and place an order whenever you are ready."
+            user={currentUser}
+        >
+            <div className="space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm">
                     <div>
                         <span className="inline-flex rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700 ring-1 ring-rose-200">
                             Saved Items
                         </span>
-                        <h1 className="mt-2 text-3xl font-extrabold tracking-tight">
+                        <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900">
                             My Wishlist ({items.length})
-                        </h1>
+                        </h2>
                         <p className="mt-1 text-sm text-slate-500">
                             Save products you like and place an order whenever you are ready.
                         </p>
@@ -233,9 +287,9 @@ export default function WishlistPage() {
                     </div>
                 ) : items.length === 0 ? (
                     <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center shadow-sm">
-                        <h2 className="text-xl font-bold text-slate-900">
+                        <h3 className="text-xl font-bold text-slate-900">
                             Your wishlist is empty
-                        </h2>
+                        </h3>
                         <p className="mt-2 text-sm text-slate-500">
                             Listing details ba browse page thake heart button-e click kore item save koro.
                         </p>
@@ -251,11 +305,15 @@ export default function WishlistPage() {
                         {items.map((item) => {
                             const id = String(item._id || item.id);
                             const image = getListingImage(item);
+                            const sold = isItemSold(item);
 
                             return (
                                 <article
                                     key={id}
-                                    className="flex flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm"
+                                    className={`flex flex-col overflow-hidden rounded-3xl border shadow-sm ${sold
+                                            ? "border-rose-200/80 bg-slate-50 opacity-85"
+                                            : "border-slate-200/80 bg-white"
+                                        }`}
                                 >
                                     <Link
                                         href={`/listings/${id}`}
@@ -267,8 +325,14 @@ export default function WishlistPage() {
                                             onError={(e) => {
                                                 e.currentTarget.src = FALLBACK_IMAGE;
                                             }}
-                                            className="h-full w-full object-cover transition duration-300 hover:scale-105"
+                                            className={`h-full w-full object-cover transition duration-300 ${sold ? "grayscale" : "hover:scale-105"
+                                                }`}
                                         />
+                                        {sold && (
+                                            <span className="absolute left-3 top-3 rounded-full bg-rose-600 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white shadow-xs">
+                                                SOLD
+                                            </span>
+                                        )}
                                     </Link>
 
                                     <div className="flex flex-1 flex-col justify-between p-5">
@@ -282,9 +346,9 @@ export default function WishlistPage() {
                                                 </span>
                                             </div>
                                             <Link href={`/listings/${id}`}>
-                                                <h2 className="mt-1.5 line-clamp-1 text-lg font-bold text-slate-900 hover:text-emerald-700">
+                                                <h3 className="mt-1.5 line-clamp-1 text-lg font-bold text-slate-900 hover:text-emerald-700">
                                                     {item.title}
-                                                </h2>
+                                                </h3>
                                             </Link>
                                             <p className="mt-2 text-2xl font-extrabold text-slate-900">
                                                 ৳ {Number(item.price || 0).toLocaleString()}
@@ -292,37 +356,55 @@ export default function WishlistPage() {
                                         </div>
 
                                         <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4">
-                                            <input
-                                                type="text"
-                                                value={addresses[id] || ""}
-                                                onChange={(e) =>
-                                                    setAddresses((prev) => ({
-                                                        ...prev,
-                                                        [id]: e.target.value,
-                                                    }))
-                                                }
-                                                placeholder="Shipping address (House, Road, Dhaka)"
-                                                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white"
-                                            />
+                                            {sold ? (
+                                                <div className="flex items-center gap-2">
+                                                    <span className="flex-1 rounded-xl bg-rose-50 px-4 py-2.5 text-center text-xs font-bold text-rose-700 ring-1 ring-rose-200">
+                                                        Sold Out
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        disabled={removingId === id}
+                                                        onClick={() => handleRemove(id)}
+                                                        className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                                                    >
+                                                        {removingId === id ? "..." : "Remove"}
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <>
+                                                    <input
+                                                        type="text"
+                                                        value={addresses[id] || ""}
+                                                        onChange={(e) =>
+                                                            setAddresses((prev) => ({
+                                                                ...prev,
+                                                                [id]: e.target.value,
+                                                            }))
+                                                        }
+                                                        placeholder="Shipping address (House, Road, Dhaka)"
+                                                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs outline-none focus:border-emerald-500 focus:bg-white"
+                                                    />
 
-                                            <div className="flex items-center gap-2">
-                                                <button
-                                                    type="button"
-                                                    disabled={orderingId === id}
-                                                    onClick={() => handleOrder(item)}
-                                                    className="flex-1 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:opacity-50"
-                                                >
-                                                    {orderingId === id ? "Ordering..." : "Order Now"}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    disabled={removingId === id}
-                                                    onClick={() => handleRemove(id)}
-                                                    className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
-                                                >
-                                                    {removingId === id ? "..." : "Remove"}
-                                                </button>
-                                            </div>
+                                                    <div className="flex items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            disabled={orderingId === id}
+                                                            onClick={() => handleOrder(item)}
+                                                            className="flex-1 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                                                        >
+                                                            {orderingId === id ? "Ordering..." : "Order Now"}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={removingId === id}
+                                                            onClick={() => handleRemove(id)}
+                                                            className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                                                        >
+                                                            {removingId === id ? "..." : "Remove"}
+                                                        </button>
+                                                    </div>
+                                                </>
+                                            )}
                                         </div>
                                     </div>
                                 </article>
@@ -331,6 +413,6 @@ export default function WishlistPage() {
                     </div>
                 )}
             </div>
-        </section>
+        </DashboardShell>
     );
 }

@@ -7,8 +7,22 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 function getAuthHeaders() {
     if (typeof window === "undefined") return {};
-    const token = localStorage.getItem("bechedaw_token") || "";
+    const token =
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        "";
     return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function toArray(value, keys = []) {
+    if (Array.isArray(value)) return value;
+    if (value && typeof value === "object") {
+        for (const key of keys) {
+            if (Array.isArray(value[key])) return value[key];
+        }
+        if (Array.isArray(value.data)) return value.data;
+    }
+    return [];
 }
 
 export default function AccountPanel({ mode = "user", initialUser = null }) {
@@ -43,12 +57,24 @@ export default function AccountPanel({ mode = "user", initialUser = null }) {
             try {
                 const headers = getAuthHeaders();
                 const requests = [
-                    fetch(`${API_URL}/api/auth/me`, { credentials: "include", headers }),
-                    fetch(`${API_URL}/api/reviews/me`, { credentials: "include", headers }),
+                    fetch(`${API_URL}/api/auth/me`, {
+                        credentials: "include",
+                        cache: "no-store",
+                        headers,
+                    }),
+                    fetch(`${API_URL}/api/reviews/me`, {
+                        credentials: "include",
+                        cache: "no-store",
+                        headers,
+                    }),
                 ];
                 if (mode === "seller") {
                     requests.push(
-                        fetch(`${API_URL}/api/orders/me`, { credentials: "include", headers })
+                        fetch(`${API_URL}/api/orders/me`, {
+                            credentials: "include",
+                            cache: "no-store",
+                            headers,
+                        })
                     );
                 }
 
@@ -70,8 +96,8 @@ export default function AccountPanel({ mode = "user", initialUser = null }) {
                         image: u.image || "",
                     });
                 }
-                setReviews(revJson.reviews || revJson || []);
-                setPurchases(purJson.orders || purJson || []);
+                setReviews(toArray(revJson, ["reviews", "items"]));
+                setPurchases(toArray(purJson, ["orders", "items"]));
             } catch {
                 // Keep current state on transient network failure
             }
@@ -122,6 +148,18 @@ export default function AccountPanel({ mode = "user", initialUser = null }) {
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.message || "Could not update profile.");
+
+            if (typeof window !== "undefined") {
+                try {
+                    const prevRaw = localStorage.getItem("bechedaw_user");
+                    const prevObj = prevRaw ? JSON.parse(prevRaw) : {};
+                    const prevUser = prevObj?.user || prevObj || {};
+                    const nextUser = data?.user || { ...prevUser, ...profile };
+                    localStorage.setItem("bechedaw_user", JSON.stringify(nextUser));
+                } catch {
+                    // Ignore cache write errors
+                }
+            }
             setNotice("Profile updated.");
         } catch (err) {
             setError(err instanceof Error ? err.message : "Update failed.");

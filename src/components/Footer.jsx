@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useToast } from "./ToastProvider";
 
 function XLogo({ className = "h-4 w-4" }) {
     return (
@@ -11,7 +12,10 @@ function XLogo({ className = "h-4 w-4" }) {
     );
 }
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export default function Footer() {
+    const toast = useToast();
     const [email, setEmail] = useState("");
     const [subscribed, setSubscribed] = useState(false);
     const [year, setYear] = useState(2026);
@@ -22,18 +26,21 @@ export default function Footer() {
 
     const handleSubscribe = (e) => {
         e.preventDefault();
-        if (!email.trim()) return;
+        const trimmed = email.trim();
+        if (!EMAIL_REGEX.test(trimmed)) {
+            toast.error("Please enter a valid email address.");
+            return;
+        }
         setSubscribed(true);
         setEmail("");
+        toast.success("Subscribed to Bechedaw deal alerts.");
     };
 
     return (
         <footer className="relative overflow-hidden border-t border-slate-800/80 bg-slate-950 text-slate-300">
-            {/* Subtle Ambient Emerald Glow */}
             <div className="pointer-events-none absolute -top-24 left-1/2 h-56 w-[40rem] -translate-x-1/2 rounded-full bg-emerald-500/10 blur-3xl" />
 
             <div className="relative mx-auto grid max-w-7xl grid-cols-1 gap-10 px-4 py-14 sm:px-6 md:grid-cols-4 lg:px-8">
-                {/* Brand */}
                 <div className="space-y-4">
                     <Link href="/" className="group inline-flex items-center gap-2.5">
                         <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 transition group-hover:scale-105">
@@ -60,7 +67,6 @@ export default function Footer() {
                     </div>
                 </div>
 
-                {/* Quick Links */}
                 <div>
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
                         Quick Links
@@ -92,7 +98,6 @@ export default function Footer() {
                     </ul>
                 </div>
 
-                {/* Company & Contact */}
                 <div>
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
                         Company &amp; Contact
@@ -118,7 +123,6 @@ export default function Footer() {
                     </ul>
                 </div>
 
-                {/* Newsletter */}
                 <div>
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
                         Newsletter
@@ -126,11 +130,15 @@ export default function Footer() {
                     <p className="mt-4 text-sm text-slate-400">
                         Get alerts on verified deals and price drops.
                     </p>
-                    <form onSubmit={handleSubscribe} className="mt-4 flex gap-2">
+                    <form onSubmit={handleSubscribe} noValidate className="mt-4 flex gap-2">
                         <input
                             type="email"
+                            required
                             value={email}
-                            onChange={(e) => setEmail(e.target.value)}
+                            onChange={(e) => {
+                                setEmail(e.target.value);
+                                if (subscribed) setSubscribed(false);
+                            }}
                             placeholder="you@example.com"
                             className="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none transition focus:border-emerald-500 focus:bg-white/10 focus:ring-2 focus:ring-emerald-500/20"
                         />
@@ -142,7 +150,10 @@ export default function Footer() {
                         </button>
                     </form>
                     {subscribed && (
-                        <p className="mt-2.5 text-xs font-medium text-emerald-400">
+                        <p
+                            aria-live="polite"
+                            className="mt-2.5 text-xs font-medium text-emerald-400"
+                        >
                             ✓ Subscribed to verified deal alerts.
                         </p>
                     )}

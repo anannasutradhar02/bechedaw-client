@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -11,16 +11,59 @@ function normalizeRole(role) {
     return r;
 }
 
+function readCachedUser() {
+    if (typeof window === "undefined") return null;
+    try {
+        const raw = localStorage.getItem("bechedaw_user");
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed?.user || parsed || null;
+    } catch {
+        return null;
+    }
+}
+
+function clearStoredAuth() {
+    if (typeof window === "undefined") return;
+    localStorage.removeItem("bechedaw_token");
+    localStorage.removeItem("bechedaw_user");
+}
+
 export default function RoleGuard({
     allowedRoles = [],
     requireApprovedSeller = false,
     children,
 }) {
     const [status, setStatus] = useState("loading"); // loading | ok | unauth | forbidden | pending
-    const [user, setUser] = useState(null);
+    const [user, setUser] = useState(() => readCachedUser());
+
+    const rolesKey = JSON.stringify((allowedRoles || []).map(normalizeRole));
+    const normalizedAllowed = useMemo(() => JSON.parse(rolesKey), [rolesKey]);
 
     useEffect(() => {
         let active = true;
+
+        const evaluateUser = (currentUser) => {
+            if (currentUser?.isBanned) {
+                return "forbidden";
+            }
+            const currentRole = normalizeRole(currentUser?.role);
+            if (
+                normalizedAllowed.length > 0 &&
+                !normalizedAllowed.includes(currentRole)
+            ) {
+                return "forbidden";
+            }
+            if (
+                requireApprovedSeller &&
+                currentRole === "seller" &&
+                currentUser?.sellerStatus !== "approved"
+            ) {
+                return "pending";
+            }
+            return "ok";
+        };
+
         (async () => {
             try {
                 const token =
@@ -32,53 +75,55 @@ export default function RoleGuard({
 
                 const res = await fetch(`${API_URL}/api/auth/me`, {
                     credentials: "include",
+                    cache: "no-store",
                     headers,
                 });
+
+                if (res.status === 401) {
+                    clearStoredAuth();
+                    if (active) {
+                        setUser(null);
+                        setStatus("unauth");
+                    }
+                    return;
+                }
+
                 if (!res.ok) {
+                    const cached = readCachedUser();
+                    if (cached && active) {
+                        setUser(cached);
+                        setStatus(evaluateUser(cached));
+                        return;
+                    }
                     if (active) setStatus("unauth");
                     return;
                 }
+
                 const data = await res.json();
                 const currentUser = data.user || data;
                 if (!active) return;
 
                 setUser(currentUser);
-
-                if (currentUser?.isBanned) {
-                    setStatus("forbidden");
-                    return;
+                if (typeof window !== "undefined" && currentUser) {
+                    localStorage.setItem("bechedaw_user", JSON.stringify(currentUser));
                 }
 
-                const normalizedAllowed = allowedRoles.map(normalizeRole);
-                const currentRole = normalizeRole(currentUser?.role);
-
-                if (
-                    normalizedAllowed.length > 0 &&
-                    !normalizedAllowed.includes(currentRole)
-                ) {
-                    setStatus("forbidden");
-                    return;
-                }
-
-                if (
-                    requireApprovedSeller &&
-                    currentRole === "seller" &&
-                    currentUser?.sellerStatus !== "approved"
-                ) {
-                    setStatus("pending");
-                    return;
-                }
-
-                setStatus("ok");
+                setStatus(evaluateUser(currentUser));
             } catch {
-                if (active) setStatus("unauth");
+                const cached = readCachedUser();
+                if (cached && active) {
+                    setUser(cached);
+                    setStatus(evaluateUser(cached));
+                } else if (active) {
+                    setStatus("unauth");
+                }
             }
         })();
 
         return () => {
             active = false;
         };
-    }, [allowedRoles, requireApprovedSeller]);
+    }, [normalizedAllowed, requireApprovedSeller]);
 
     if (status === "loading") {
         return (
@@ -116,6 +161,7 @@ export default function RoleGuard({
     }
 
     if (status === "pending") {
+        const isRejected = user?.sellerStatus === "rejected";
         return (
             <div className="mx-auto max-w-xl px-4 py-16 text-center">
                 <div className="rounded-3xl border border-amber-200 bg-white p-8 shadow-sm">
@@ -123,11 +169,12 @@ export default function RoleGuard({
                         Seller Status: {user?.sellerStatus || "pending"}
                     </span>
                     <h1 className="mt-3 text-2xl font-bold text-slate-900">
-                        Seller approval pending
+                        {isRejected ? "Seller application rejected" : "Seller approval pending"}
                     </h1>
                     <p className="mt-2 text-sm text-slate-500">
-                        Your seller account is currently under admin review. You cannot
-                        access seller tools or create listings until approved.
+                        {isRejected
+                            ? "Your seller application was not approved. You can update and resubmit from your dashboard."
+                            : "Your seller account is currently under admin review. You cannot access seller tools or create listings until approved."}
                     </p>
                     <div className="mt-6 flex justify-center gap-3">
                         <Link
@@ -155,9 +202,7 @@ export default function RoleGuard({
                     <span className="inline-flex rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
                         403 Unauthorized
                     </span>
-                    <h1 className="mt-3 text-2xl font-bold text-slate-900">
-                        Access denied
-                    </h1>
+                    <h1 className="mt-3 text-2xl font-bold text-slate-900">Access denied</h1>
                     <p className="mt-2 text-sm text-slate-500">
                         Your account role does not have permission to view this resource.
                     </p>

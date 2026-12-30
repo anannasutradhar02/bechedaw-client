@@ -42,6 +42,16 @@ function writeLocalWishlist(ids) {
     localStorage.setItem(LOCAL_WISHLIST_KEY, JSON.stringify([...new Set(ids)]));
 }
 
+function isItemSold(item) {
+    const status = String(item?.status || item?.listingStatus || "").toLowerCase();
+    const stock = item?.stock ?? item?.quantity;
+    return (
+        status === "sold" ||
+        Boolean(item?.isSold) ||
+        (stock !== undefined && Number(stock) <= 0)
+    );
+}
+
 export default function ListingsPage() {
     const [listings, setListings] = useState([]);
     const [category, setCategory] = useState("all");
@@ -59,11 +69,13 @@ export default function ListingsPage() {
             setError("");
 
             const params = new URLSearchParams();
+            params.set("includeSold", "true");
             if (category !== "all") params.set("category", category);
             if (search.trim()) params.set("q", search.trim());
 
             const res = await fetch(`${API_URL}/api/listings?${params.toString()}`, {
                 credentials: "include",
+                cache: "no-store",
             });
 
             if (!res.ok) {
@@ -93,6 +105,7 @@ export default function ListingsPage() {
         fetch(`${API_URL}/api/wishlist`, {
             headers: { Authorization: `Bearer ${token}` },
             credentials: "include",
+            cache: "no-store",
         })
             .then((res) => (res.ok ? res.json() : null))
             .then((data) => {
@@ -153,7 +166,6 @@ export default function ListingsPage() {
             setWishlistIds(confirmed);
             writeLocalWishlist(confirmed);
         } catch {
-            // Revert on server failure
             setWishlistIds(wishlistIds);
             writeLocalWishlist(wishlistIds);
             setFeedback("Wishlist update failed.");
@@ -163,6 +175,11 @@ export default function ListingsPage() {
     };
 
     const handleBuyNow = async (item) => {
+        if (isItemSold(item)) {
+            setFeedback(`"${item.title}" is already sold.`);
+            return;
+        }
+
         const id = item._id || item.id;
         const token = getAuthToken();
 
@@ -241,8 +258,8 @@ export default function ListingsPage() {
                                     type="button"
                                     onClick={() => setCategory(cat)}
                                     className={`rounded-full px-4 py-1.5 text-xs font-medium capitalize transition ${category === cat
-                                            ? "bg-slate-900 text-white shadow-xs"
-                                            : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                        ? "bg-slate-900 text-white shadow-xs"
+                                        : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                                         }`}
                                 >
                                     {cat}
@@ -295,6 +312,7 @@ export default function ListingsPage() {
                         {listings.map((item) => {
                             const id = String(item._id || item.id);
                             const isSaved = wishlistIds.includes(id);
+                            const sold = isItemSold(item);
                             const image =
                                 item.images?.[0] ||
                                 item.image ||
@@ -304,7 +322,10 @@ export default function ListingsPage() {
                             return (
                                 <article
                                     key={id}
-                                    className="group flex flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+                                    className={`group flex flex-col overflow-hidden rounded-3xl border shadow-sm transition ${sold
+                                        ? "border-rose-200/80 bg-slate-50 opacity-85"
+                                        : "border-slate-200/80 bg-white hover:-translate-y-0.5 hover:shadow-md"
+                                        }`}
                                 >
                                     <div className="relative h-48 overflow-hidden bg-slate-100">
                                         <Link href={`/listings/${id}`}>
@@ -315,15 +336,23 @@ export default function ListingsPage() {
                                                     e.currentTarget.src =
                                                         "https://placehold.co/600x400/f1f5f9/64748b?text=No+Image";
                                                 }}
-                                                className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                                                className={`h-full w-full object-cover transition duration-300 ${sold ? "grayscale" : "group-hover:scale-105"
+                                                    }`}
                                             />
                                         </Link>
 
-                                        {item.condition && (
-                                            <span className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1 text-[11px] font-semibold capitalize text-slate-800 shadow-xs backdrop-blur-xs">
-                                                {item.condition}
-                                            </span>
-                                        )}
+                                        <div className="absolute left-3 top-3 flex items-center gap-1.5">
+                                            {item.condition && (
+                                                <span className="rounded-full bg-white/90 px-3 py-1 text-[11px] font-semibold capitalize text-slate-800 shadow-xs backdrop-blur-xs">
+                                                    {item.condition}
+                                                </span>
+                                            )}
+                                            {sold && (
+                                                <span className="rounded-full bg-rose-600 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-white shadow-xs">
+                                                    SOLD
+                                                </span>
+                                            )}
+                                        </div>
 
                                         <button
                                             type="button"
@@ -331,8 +360,8 @@ export default function ListingsPage() {
                                             disabled={togglingId === id}
                                             aria-label={isSaved ? "Remove from wishlist" : "Add to wishlist"}
                                             className={`absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full shadow-xs backdrop-blur-xs transition ${isSaved
-                                                    ? "bg-rose-500 text-white"
-                                                    : "bg-white/90 text-slate-700 hover:bg-rose-50 hover:text-rose-600"
+                                                ? "bg-rose-500 text-white"
+                                                : "bg-white/90 text-slate-700 hover:bg-rose-50 hover:text-rose-600"
                                                 }`}
                                         >
                                             {isSaved ? "♥" : "♡"}
@@ -369,14 +398,20 @@ export default function ListingsPage() {
                                                 </p>
                                             </div>
 
-                                            <button
-                                                type="button"
-                                                disabled={orderingId === id}
-                                                onClick={() => handleBuyNow(item)}
-                                                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
-                                            >
-                                                {orderingId === id ? "Ordering..." : "Order Now"}
-                                            </button>
+                                            {sold ? (
+                                                <span className="inline-flex cursor-not-allowed items-center rounded-xl bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 ring-1 ring-rose-200">
+                                                    Sold Out
+                                                </span>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    disabled={orderingId === id}
+                                                    onClick={() => handleBuyNow(item)}
+                                                    className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                                                >
+                                                    {orderingId === id ? "Ordering..." : "Order Now"}
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 </article>

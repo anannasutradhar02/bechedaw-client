@@ -4,7 +4,16 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+function getAuthToken() {
+    if (typeof window === "undefined") return "";
+    return (
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        ""
+    );
+}
 
 function CheckoutStatusContent() {
     const params = useSearchParams();
@@ -27,9 +36,14 @@ function CheckoutStatusContent() {
         let active = true;
         (async () => {
             try {
+                const token = getAuthToken();
                 const res = await fetch(
                     `${API_URL}/api/payments/stripe/verify?session_id=${encodeURIComponent(sessionId)}`,
-                    { credentials: "include" }
+                    {
+                        credentials: "include",
+                        cache: "no-store",
+                        headers: token ? { Authorization: `Bearer ${token}` } : {},
+                    }
                 );
                 const data = await res.json().catch(() => ({}));
                 if (!active) return;

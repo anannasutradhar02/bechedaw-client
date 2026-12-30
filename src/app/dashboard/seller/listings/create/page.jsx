@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import DashboardShell from "@/components/DashboardShell";
 import { uploadImageToImgBB } from "@/lib/imagebb";
@@ -27,6 +27,7 @@ function readCachedUser() {
 
 export default function CreateSellerListingPage() {
     const router = useRouter();
+    const fileInputRef = useRef(null);
     const [currentUser, setCurrentUser] = useState(() => readCachedUser());
     const [title, setTitle] = useState("");
     const [price, setPrice] = useState("");
@@ -34,6 +35,7 @@ export default function CreateSellerListingPage() {
     const [condition, setCondition] = useState("good");
     const [location, setLocation] = useState("Bangladesh");
     const [image, setImage] = useState("");
+    const [selectedFileName, setSelectedFileName] = useState("");
     const [description, setDescription] = useState("");
     const [uploadingImage, setUploadingImage] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -71,6 +73,7 @@ export default function CreateSellerListingPage() {
         if (!file) return;
 
         setError("");
+        setSelectedFileName(file.name);
         try {
             setUploadingImage(true);
             const uploaded = await uploadImageToImgBB(file);
@@ -161,7 +164,7 @@ export default function CreateSellerListingPage() {
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
                         placeholder="e.g. iPhone 13 128GB Battery Health 89%"
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                     />
                 </div>
 
@@ -177,7 +180,7 @@ export default function CreateSellerListingPage() {
                             value={price}
                             onChange={(e) => setPrice(e.target.value)}
                             placeholder="29500"
-                            className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                            className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                         />
                     </div>
 
@@ -188,7 +191,7 @@ export default function CreateSellerListingPage() {
                         <select
                             value={category}
                             onChange={(e) => setCategory(e.target.value)}
-                            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                         >
                             <option value="electronics">Electronics</option>
                             <option value="mobiles">Mobiles</option>
@@ -207,7 +210,7 @@ export default function CreateSellerListingPage() {
                         <select
                             value={condition}
                             onChange={(e) => setCondition(e.target.value)}
-                            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                         >
                             <option value="like-new">Like New</option>
                             <option value="good">Good</option>
@@ -227,37 +230,81 @@ export default function CreateSellerListingPage() {
                             value={location}
                             onChange={(e) => setLocation(e.target.value)}
                             placeholder="Dhaka, Bangladesh"
-                            className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                            className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                         />
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                         <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
                             Upload Image (ImgBB) or Paste URL
                         </label>
+
                         <input
+                            ref={fileInputRef}
                             type="file"
                             accept="image/*"
                             disabled={uploadingImage || submitting}
                             onChange={handleFileUpload}
-                            className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-xl file:border-0 file:bg-slate-100 file:px-3.5 file:py-2 file:font-semibold file:text-slate-800 hover:file:bg-slate-200"
+                            className="sr-only"
                         />
-                        <input
-                            type="url"
-                            value={image}
-                            onChange={(e) => setImage(e.target.value)}
-                            placeholder="https://i.ibb.co/..."
-                            className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
-                        />
-                        {uploadingImage && (
-                            <p className="text-xs text-slate-500">Uploading to ImgBB...</p>
-                        )}
-                        {image && (
-                            <img
-                                src={image}
-                                alt="Listing preview"
-                                className="h-28 w-40 rounded-xl border border-slate-200 object-cover"
+
+                        <div className="flex flex-col gap-2.5 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-3.5 transition hover:border-emerald-400 hover:bg-emerald-50/30">
+                            <div className="flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                    <p className="truncate text-xs font-semibold text-slate-800">
+                                        {uploadingImage
+                                            ? "Uploading image to ImgBB..."
+                                            : selectedFileName || "Select a photo from your device"}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500">
+                                        PNG, JPG, or WEBP • Auto-hosted on ImgBB
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    disabled={uploadingImage || submitting}
+                                    onClick={() => fileInputRef.current?.click()}
+                                    className="shrink-0 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                                >
+                                    {uploadingImage ? "Uploading..." : "Choose File"}
+                                </button>
+                            </div>
+
+                            <input
+                                type="url"
+                                value={image}
+                                onChange={(e) => setImage(e.target.value)}
+                                placeholder="https://i.ibb.co/..."
+                                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                             />
+                        </div>
+
+                        {image && (
+                            <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-2.5">
+                                <img
+                                    src={image}
+                                    alt="Listing preview"
+                                    className="h-20 w-28 rounded-xl border border-slate-200 object-cover"
+                                />
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-semibold text-slate-800">
+                                        Preview ready
+                                    </p>
+                                    <p className="truncate text-[11px] text-slate-500">
+                                        {image}
+                                    </p>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setImage("");
+                                            setSelectedFileName("");
+                                        }}
+                                        className="mt-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700"
+                                    >
+                                        Remove image
+                                    </button>
+                                </div>
+                            </div>
                         )}
                     </div>
                 </div>
@@ -271,7 +318,7 @@ export default function CreateSellerListingPage() {
                         value={description}
                         onChange={(e) => setDescription(e.target.value)}
                         placeholder="Add battery health, accessories, warranty, or defect details..."
-                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                        className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                     />
                 </div>
 

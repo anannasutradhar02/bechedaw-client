@@ -1,9 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
+    ? String(RAW_API_URL).replace(/\/+$/, "")
+    : `${String(RAW_API_URL).replace(/\/+$/, "")}/api`;
+
+function getAuthHeaders() {
+    if (typeof window === "undefined") return {};
+    const token =
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        "";
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export default function AdminOrdersPage() {
     const [orders, setOrders] = useState([]);
@@ -14,44 +26,65 @@ export default function AdminOrdersPage() {
     const [loading, setLoading] = useState(true);
     const [busyId, setBusyId] = useState(null);
     const [notice, setNotice] = useState("");
+    const [error, setError] = useState("");
+    const [selectedOrder, setSelectedOrder] = useState(null);
 
-    const loadOrders = async () => {
+    const loadOrders = useCallback(async () => {
         try {
             setLoading(true);
-            const res = await fetch(`${API_URL}/api/admin/orders`, {
+            setError("");
+            const res = await fetch(`${API_BASE}/admin/orders`, {
                 credentials: "include",
+                cache: "no-store",
+                headers: {
+                    ...getAuthHeaders(),
+                    "Cache-Control": "no-cache",
+                },
             });
-            if (!res.ok) return;
-            const data = await res.json();
-            setOrders(data.orders || data || []);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data?.message || `Failed to load orders (${res.status})`);
+            }
+            const list = Array.isArray(data?.orders)
+                ? data.orders
+                : Array.isArray(data)
+                    ? data
+                    : [];
+            setOrders(list);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Failed to load orders.");
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
     useEffect(() => {
         loadOrders();
-    }, []);
+    }, [loadOrders]);
 
     const handleRefund = async (orderId, decision) => {
         try {
             setBusyId(orderId);
             setNotice("");
+            setError("");
             const res = await fetch(
-                `${API_URL}/api/admin/orders/${orderId}/refund`,
+                `${API_BASE}/admin/orders/${orderId}/refund`,
                 {
                     method: "PATCH",
-                    headers: { "Content-Type": "application/json" },
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...getAuthHeaders(),
+                    },
                     credentials: "include",
                     body: JSON.stringify({ decision }),
                 }
             );
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.message || "Refund action failed.");
             setNotice(`Refund ${decision} processed.`);
             await loadOrders();
         } catch (err) {
-            setNotice(err instanceof Error ? err.message : "Action failed.");
+            setError(err instanceof Error ? err.message : "Action failed.");
         } finally {
             setBusyId(null);
         }
@@ -87,6 +120,18 @@ export default function AdminOrdersPage() {
             {notice && (
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
                     {notice}
+                </div>
+            )}
+            {error && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                    <span>{error}</span>
+                    <button
+                        type="button"
+                        onClick={loadOrders}
+                        className="rounded-xl bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800"
+                    >
+                        Retry
+                    </button>
                 </div>
             )}
 
@@ -139,7 +184,7 @@ export default function AdminOrdersPage() {
                                 <th className="px-5 py-3.5">Amount</th>
                                 <th className="px-5 py-3.5">Payment</th>
                                 <th className="px-5 py-3.5">Status</th>
-                                <th className="px-5 py-3.5 text-right">Refund</th>
+                                <th className="px-5 py-3.5 text-right">Actions</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -170,10 +215,11 @@ export default function AdminOrdersPage() {
                                                 </p>
                                             </td>
                                             <td className="px-5 py-4 text-xs text-slate-700">
-                                                {o.buyerName || "Buyer"} → {o.sellerName || "Seller"}
+                                                {o.buyerName || o.buyerEmail || "Buyer"} →{" "}
+                                                {o.sellerName || o.sellerEmail || "Seller"}
                                             </td>
                                             <td className="px-5 py-4 font-semibold tabular-nums">
-                                                ৳{Number(o.amount || o.total || 0).toLocaleString()}
+                                                ৳{Number(o.amount ?? o.totalPrice ?? o.total ?? 0).toLocaleString()}
                                             </td>
                                             <td className="px-5 py-4 capitalize text-xs text-slate-600">
                                                 {o.paymentStatus || "unpaid"}
@@ -182,7 +228,14 @@ export default function AdminOrdersPage() {
                                                 {o.status || "pending"}
                                             </td>
                                             <td className="space-x-2 px-5 py-4 text-right whitespace-nowrap">
-                                                {canRefund ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedOrder(o)}
+                                                    className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                                                >
+                                                    Details
+                                                </button>
+                                                {canRefund && (
                                                     <>
                                                         <button
                                                             type="button"
@@ -201,8 +254,6 @@ export default function AdminOrdersPage() {
                                                             Reject
                                                         </button>
                                                     </>
-                                                ) : (
-                                                    <span className="text-xs text-slate-400">—</span>
                                                 )}
                                             </td>
                                         </tr>
@@ -213,6 +264,55 @@ export default function AdminOrdersPage() {
                     </table>
                 </div>
             </div>
+
+            {selectedOrder && (
+                <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                        <div>
+                            <h2 className="text-base font-semibold text-slate-900">
+                                Order #{String(selectedOrder._id || selectedOrder.id)}
+                            </h2>
+                            <p className="text-xs text-slate-500">
+                                {selectedOrder.listingTitle || "Listing"} • Status:{" "}
+                                {selectedOrder.status || "pending"} • Payment:{" "}
+                                {selectedOrder.paymentStatus || "unpaid"}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setSelectedOrder(null)}
+                            className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                            Close
+                        </button>
+                    </div>
+                    <div className="mt-4 grid grid-cols-1 gap-3 text-xs text-slate-700 sm:grid-cols-2">
+                        <p>
+                            <span className="font-semibold text-slate-900">Buyer:</span>{" "}
+                            {selectedOrder.buyerName || "—"} ({selectedOrder.buyerEmail || "—"})
+                        </p>
+                        <p>
+                            <span className="font-semibold text-slate-900">Seller:</span>{" "}
+                            {selectedOrder.sellerName || "—"} ({selectedOrder.sellerEmail || "—"})
+                        </p>
+                        <p>
+                            <span className="font-semibold text-slate-900">Amount:</span> ৳
+                            {Number(
+                                selectedOrder.amount ??
+                                selectedOrder.totalPrice ??
+                                selectedOrder.total ??
+                                0
+                            ).toLocaleString()}
+                        </p>
+                        <p>
+                            <span className="font-semibold text-slate-900">Created:</span>{" "}
+                            {selectedOrder.createdAt
+                                ? new Date(selectedOrder.createdAt).toLocaleString()
+                                : "—"}
+                        </p>
+                    </div>
+                </div>
+            )}
         </DashboardShell>
     );
 }

@@ -37,15 +37,17 @@ export default function UserDashboardPage() {
 
                 const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
-                const [meRes, ordersRes, reviewsRes] = await Promise.all([
+                const [meRes, ordersRes, reviewsRes, wishlistRes] = await Promise.all([
                     fetch(`${API_URL}/api/auth/me`, { credentials: "include", headers }),
                     fetch(`${API_URL}/api/orders/me`, { credentials: "include", headers }),
                     fetch(`${API_URL}/api/reviews/me`, { credentials: "include", headers }),
+                    fetch(`${API_URL}/api/wishlist`, { credentials: "include", headers }),
                 ]);
 
                 const meJson = meRes.ok ? await meRes.json() : {};
                 const ordersJson = ordersRes.ok ? await ordersRes.json() : {};
                 const reviewsJson = reviewsRes.ok ? await reviewsRes.json() : {};
+                const wishJson = wishlistRes.ok ? await wishlistRes.json() : {};
 
                 const orders = Array.isArray(ordersJson.orders)
                     ? ordersJson.orders
@@ -57,21 +59,30 @@ export default function UserDashboardPage() {
                     : Array.isArray(reviewsJson)
                         ? reviewsJson
                         : [];
+                const wishList = Array.isArray(wishJson.items)
+                    ? wishJson.items
+                    : Array.isArray(wishJson.wishlist)
+                        ? wishJson.wishlist
+                        : Array.isArray(wishJson)
+                            ? wishJson
+                            : [];
 
                 const spent = orders.reduce(
                     (sum, o) =>
-                        o.paymentStatus === "paid" ? sum + Number(o.amount || o.total || 0) : sum,
+                        o.paymentStatus === "paid"
+                            ? sum + Number(o.amount ?? o.totalPrice ?? o.total ?? 0)
+                            : sum,
                     0
                 );
 
-                const resolvedUser = meJson.user || meJson?.email ? meJson.user || meJson : cachedUser;
+                const resolvedUser = meJson.user || (meJson?.email ? meJson : cachedUser);
 
                 if (active) {
                     setData({
                         user: resolvedUser,
                         totalOrders: orders.length,
                         totalSpent: spent,
-                        wishlistCount: Number(resolvedUser?.wishlistCount || 0),
+                        wishlistCount: Number(wishJson?.count ?? wishList.length ?? resolvedUser?.wishlistCount ?? 0),
                         recentOrders: orders.slice(0, 5),
                         recentReviews: reviews.slice(0, 4),
                     });
@@ -154,7 +165,7 @@ export default function UserDashboardPage() {
                                             </p>
                                         </div>
                                         <span className="text-sm font-bold tabular-nums text-slate-900">
-                                            ৳{Number(order.amount || order.total || 0).toLocaleString()}
+                                            ৳{Number(order.amount ?? order.totalPrice ?? order.total ?? 0).toLocaleString()}
                                         </span>
                                     </Link>
                                 );

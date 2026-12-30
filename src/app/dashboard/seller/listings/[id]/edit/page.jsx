@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const CATEGORIES = [
     "electronics",
@@ -17,6 +17,15 @@ const CATEGORIES = [
     "books",
     "home appliances",
 ];
+
+function getAuthHeaders() {
+    if (typeof window === "undefined") return {};
+    const token =
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        "";
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 function EditListingContent() {
     const { id } = useParams();
@@ -30,6 +39,7 @@ function EditListingContent() {
         price: "",
         location: "",
         imagesText: "",
+        status: "pending",
         hasConfirmedOrders: false,
     });
     const [loading, setLoading] = useState(true);
@@ -43,13 +53,20 @@ function EditListingContent() {
         (async () => {
             try {
                 setLoading(true);
-                const res = await fetch(`${API_URL}/api/seller/listings/${id}`, {
+                const res = await fetch(`${API_URL}/api/listings/${id}`, {
                     credentials: "include",
+                    headers: getAuthHeaders(),
                 });
                 if (!res.ok) throw new Error("Could not load listing.");
                 const data = await res.json();
                 const item = data.listing || data;
                 if (!active) return;
+
+                const imagesList = Array.isArray(item.images) && item.images.length > 0
+                    ? item.images
+                    : item.image
+                        ? [item.image]
+                        : [];
 
                 setForm({
                     title: item.title || "",
@@ -58,8 +75,11 @@ function EditListingContent() {
                     condition: item.condition || "good",
                     price: item.price ?? "",
                     location: item.location || "",
-                    imagesText: Array.isArray(item.images) ? item.images.join(", ") : "",
-                    hasConfirmedOrders: Boolean(item.hasConfirmedOrders),
+                    imagesText: imagesList.join(", "),
+                    status: item.status || "pending",
+                    hasConfirmedOrders: Boolean(
+                        item.hasConfirmedOrders || ["sold", "reserved"].includes(String(item.status || "").toLowerCase())
+                    ),
                 });
             } catch (err) {
                 if (active) {
@@ -86,9 +106,12 @@ function EditListingContent() {
 
         try {
             setSaving(true);
-            const res = await fetch(`${API_URL}/api/seller/listings/${id}`, {
+            const res = await fetch(`${API_URL}/api/listings/${id}`, {
                 method: "PATCH",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                    "Content-Type": "application/json",
+                    ...getAuthHeaders(),
+                },
                 credentials: "include",
                 body: JSON.stringify({
                     title: form.title.trim(),
@@ -98,9 +121,10 @@ function EditListingContent() {
                     price: Number(form.price),
                     location: form.location.trim(),
                     images,
+                    image: images[0] || "",
                 }),
             });
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.message || "Could not update listing.");
             setNotice("Listing updated.");
             setTimeout(() => router.push("/dashboard/seller/listings"), 900);
@@ -120,7 +144,7 @@ function EditListingContent() {
         >
             {form.hasConfirmedOrders && (
                 <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                    This listing has confirmed orders. Price and stock edits may be restricted by the server to keep buyer records consistent.
+                    This listing has confirmed or completed orders ({form.status}). Price and stock edits may be restricted by the server to keep buyer records consistent.
                 </div>
             )}
 
