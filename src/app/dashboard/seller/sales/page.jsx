@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const RAW_API_URL =
+    process.env.NEXT_PUBLIC_API_URL || "https://bechedaw-server-fawn.vercel.app";
+const API_URL = String(RAW_API_URL).replace(/\/+$/, "").replace(/\/api$/, "");
 
 const TABS = [
     { key: "fulfill", label: "To Fulfill" },
     { key: "completed", label: "Completed Sales" },
-    { key: "closed", label: "Unpaid / Cancelled" },
+    { key: "closed", label: "Unpaid / Cancelled / Refunded" },
     { key: "all", label: "All Orders" },
 ];
 
@@ -28,15 +30,16 @@ function getOrderAmount(order) {
 
 function isCompletedSale(order) {
     const status = String(order?.status || "").toLowerCase();
-    return order?.paymentStatus === "paid" && status === "delivered";
+    const paymentStatus = String(order?.paymentStatus || "").toLowerCase();
+    return paymentStatus === "paid" && status === "delivered";
 }
 
 function isToFulfill(order) {
     const status = String(order?.status || "").toLowerCase();
+    const paymentStatus = String(order?.paymentStatus || "").toLowerCase();
     return (
-        order?.paymentStatus === "paid" &&
-        status !== "delivered" &&
-        status !== "cancelled"
+        paymentStatus === "paid" &&
+        !["delivered", "cancelled", "refunded"].includes(status)
     );
 }
 
@@ -45,6 +48,7 @@ export default function SellerSalesPage() {
     const [activeTab, setActiveTab] = useState("fulfill");
     const [loading, setLoading] = useState(true);
     const [busyId, setBusyId] = useState(null);
+    const [busyAction, setBusyAction] = useState("");
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
 
@@ -92,6 +96,7 @@ export default function SellerSalesPage() {
     const updateOrderStatus = async (orderId, nextStatus) => {
         try {
             setBusyId(orderId);
+            setBusyAction("status");
             setNotice("");
             setError("");
 
@@ -113,6 +118,44 @@ export default function SellerSalesPage() {
             setError(err instanceof Error ? err.message : "Update failed.");
         } finally {
             setBusyId(null);
+            setBusyAction("");
+        }
+    };
+
+    const handleRefundOrder = async (orderId) => {
+        const reason = window.prompt(
+            "Refund reason (optional):",
+            "Seller initiated refund"
+        );
+        if (reason === null) return;
+
+        try {
+            setBusyId(orderId);
+            setBusyAction("refund");
+            setNotice("");
+            setError("");
+
+            const res = await fetch(`${API_URL}/api/orders/${orderId}/refund`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    ...getAuthHeaders(),
+                },
+                credentials: "include",
+                body: JSON.stringify({
+                    reason: reason.trim() || "Seller initiated refund",
+                }),
+            });
+
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || "Refund failed.");
+            setNotice("Order refunded and listing availability restored.");
+            await fetchSales();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Refund failed.");
+        } finally {
+            setBusyId(null);
+            setBusyAction("");
         }
     };
 
@@ -151,7 +194,7 @@ export default function SellerSalesPage() {
             role="seller"
             requireApprovedSeller
             title="My Sales"
-            subtitle="Completed sales count only paid and delivered orders. Unpaid or cancelled orders are separated."
+            subtitle="Completed sales count only paid and delivered orders. Unpaid, cancelled, or refunded orders are separated."
         >
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="rounded-3xl border border-emerald-200/80 bg-emerald-50/60 p-5 shadow-sm">
@@ -180,7 +223,7 @@ export default function SellerSalesPage() {
 
                 <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
                     <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                        Unpaid / Cancelled
+                        Unpaid / Cancelled / Refunded
                     </p>
                     <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900">
                         {summary.closedCount}
@@ -277,11 +320,18 @@ export default function SellerSalesPage() {
                                     const id = order._id || order.id;
                                     const amount = getOrderAmount(order);
                                     const status = String(order.status || "pending").toLowerCase();
-                                    const isPaid = order.paymentStatus === "paid";
+                                    const paymentStatus = String(
+                                        order.paymentStatus || "unpaid"
+                                    ).toLowerCase();
+                                    const isPaid = paymentStatus === "paid";
+                                    const isBusy = busyId === id;
                                     const canShip =
                                         isPaid && ["pending", "confirmed"].includes(status);
                                     const canDeliver =
                                         isPaid && ["confirmed", "shipped"].includes(status);
+                                    const canRefund =
+                                        !["cancelled", "refunded"].includes(status) &&
+                                        paymentStatus !== "refunded";
 
                                     return (
                                         <tr key={id} className="hover:bg-slate-50/70">
@@ -300,7 +350,7 @@ export default function SellerSalesPage() {
                                                 ৳{amount.toLocaleString()}
                                             </td>
                                             <td className="px-5 py-4 capitalize text-slate-600">
-                                                {order.paymentStatus || "unpaid"}
+                                                {paymentStatus}
                                             </td>
                                             <td className="px-5 py-4 capitalize text-slate-700">
                                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -316,21 +366,37 @@ export default function SellerSalesPage() {
                                                 {canShip && (
                                                     <button
                                                         type="button"
-                                                        disabled={busyId === id}
+                                                        disabled={isBusy}
                                                         onClick={() => updateOrderStatus(id, "shipped")}
                                                         className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                                                     >
-                                                        Mark Shipped
+                                                        {isBusy && busyAction === "status"
+                                                            ? "Updating..."
+                                                            : "Mark Shipped"}
                                                     </button>
                                                 )}
                                                 {canDeliver && (
                                                     <button
                                                         type="button"
-                                                        disabled={busyId === id}
+                                                        disabled={isBusy}
                                                         onClick={() => updateOrderStatus(id, "delivered")}
                                                         className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                                                     >
-                                                        Mark Delivered
+                                                        {isBusy && busyAction === "status"
+                                                            ? "Updating..."
+                                                            : "Mark Delivered"}
+                                                    </button>
+                                                )}
+                                                {canRefund && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={isBusy}
+                                                        onClick={() => handleRefundOrder(id)}
+                                                        className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                                                    >
+                                                        {isBusy && busyAction === "refund"
+                                                            ? "Refunding..."
+                                                            : "Refund"}
                                                     </button>
                                                 )}
                                                 <Link
