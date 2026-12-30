@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
+import { saveAuthSession } from "@/lib/auth-client";
 
 const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
@@ -19,6 +20,12 @@ function decodeBase64Url(input) {
     "="
   );
   return atob(padded);
+}
+
+function getDashboardRoute(role) {
+  if (role === "admin") return "/dashboard/admin";
+  if (role === "seller") return "/dashboard/seller";
+  return "/dashboard/user";
 }
 
 function LoginContent() {
@@ -50,22 +57,12 @@ function LoginContent() {
     if (oauthPayload) {
       try {
         const parsed = JSON.parse(decodeBase64Url(oauthPayload));
-        if (parsed?.token) localStorage.setItem("bechedaw_token", parsed.token);
-        if (parsed?.user) {
-          localStorage.setItem("bechedaw_user", JSON.stringify(parsed.user));
-        }
+        saveAuthSession(parsed?.token || null, parsed?.user || null);
         window.dispatchEvent(new Event("bechedaw-auth-change"));
 
         window.history.replaceState({}, "", "/login");
 
-        const role = parsed?.user?.role;
-        router.replace(
-          role === "admin"
-            ? "/dashboard/admin"
-            : role === "seller"
-              ? "/dashboard/seller"
-              : "/dashboard/user"
-        );
+        router.replace(getDashboardRoute(parsed?.user?.role));
         router.refresh();
       } catch {
         setError("Google login session could not be processed.");
@@ -74,7 +71,14 @@ function LoginContent() {
   }, [router]);
 
   const handleGoogleLogin = () => {
-    window.location.href = `${API_BASE}/auth/google`;
+    const redirectOrigin =
+      typeof window !== "undefined"
+        ? window.location.origin
+        : (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
+
+    const googleAuthUrl = new URL(`${API_BASE}/auth/google`);
+    googleAuthUrl.searchParams.set("redirect_to", `${redirectOrigin}/login`);
+    window.location.href = googleAuthUrl.toString();
   };
 
   const handleSubmit = async (e) => {
@@ -92,18 +96,10 @@ function LoginContent() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "Invalid credentials");
 
-      if (data.token) localStorage.setItem("bechedaw_token", data.token);
-      if (data.user) localStorage.setItem("bechedaw_user", JSON.stringify(data.user));
+      saveAuthSession(data.token || null, data.user || null);
       window.dispatchEvent(new Event("bechedaw-auth-change"));
 
-      const role = data.user?.role;
-      router.push(
-        role === "admin"
-          ? "/dashboard/admin"
-          : role === "seller"
-            ? "/dashboard/seller"
-            : "/dashboard/user"
-      );
+      router.push(getDashboardRoute(data.user?.role));
       router.refresh();
     } catch (err) {
       setError(err.message || "Login failed");
