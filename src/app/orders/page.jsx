@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { getAuthToken } from "@/lib/auth-client";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+const RAW_API_URL =
+    process.env.NEXT_PUBLIC_API_URL || "https://bechedaw-server-fawn.vercel.app";
+const API_URL = String(RAW_API_URL).replace(/\/+$/, "").replace(/\/api$/, "");
 
 const STATUS_BADGE = {
     pending: "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-600/20",
@@ -11,6 +14,7 @@ const STATUS_BADGE = {
     shipped: "bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-600/20",
     delivered: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20",
     cancelled: "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20",
+    refunded: "bg-purple-50 text-purple-700 ring-1 ring-inset ring-purple-600/20",
 };
 
 export default function BuyerOrdersPage() {
@@ -19,19 +23,29 @@ export default function BuyerOrdersPage() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [payingId, setPayingId] = useState(null);
+    const [busyId, setBusyId] = useState(null);
+
+    const authHeaders = () => {
+        const token = getAuthToken();
+        return {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        };
+    };
 
     const loadOrders = async () => {
         try {
             setLoading(true);
             setError("");
 
-            const res = await fetch(`${API_URL}/api/orders/my`, {
+            const res = await fetch(`${API_URL}/api/orders/me`, {
                 credentials: "include",
+                headers: authHeaders(),
             });
 
             if (!res.ok) {
                 throw new Error(
-                    "Orders load করা যায়নি। সাইন-ইন করা আছে কি না চেক করো।"
+                    "Orders load করা যায়নি। সাইন-ইন করা আছে কি না চেক করো।"
                 );
             }
 
@@ -51,9 +65,9 @@ export default function BuyerOrdersPage() {
     const handlePayNow = async (orderId) => {
         try {
             setPayingId(orderId);
-            const res = await fetch(`${API_URL}/api/payments/init`, {
+            const res = await fetch(`${API_URL}/api/payments/stripe/checkout`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: authHeaders(),
                 credentials: "include",
                 body: JSON.stringify({ orderId }),
             });
@@ -76,12 +90,62 @@ export default function BuyerOrdersPage() {
         }
     };
 
+    const handleStatusChange = async (orderId, action) => {
+        try {
+            setBusyId(orderId);
+            const endpoint =
+                action === "cancel"
+                    ? `${API_URL}/api/orders/${orderId}/cancel`
+                    : action === "ship"
+                        ? `${API_URL}/api/orders/${orderId}/ship`
+                        : `${API_URL}/api/orders/${orderId}/deliver`;
+
+            const res = await fetch(endpoint, {
+                method: "PATCH",
+                headers: authHeaders(),
+                credentials: "include",
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || "Status update failed");
+            await loadOrders();
+        } catch (err) {
+            alert(err instanceof Error ? err.message : "Status update failed");
+        } finally {
+            setBusyId(null);
+        }
+    };
+
+    const handleRefund = async (orderId) => {
+        const reason = window.prompt("Refund reason:", "Customer requested refund");
+        if (reason === null) return;
+
+        try {
+            setBusyId(orderId);
+            const res = await fetch(`${API_URL}/api/orders/${orderId}/refund`, {
+                method: "POST",
+                headers: authHeaders(),
+                credentials: "include",
+                body: JSON.stringify({ reason }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.message || "Refund failed");
+            await loadOrders();
+        } catch (err) {
+            alert(err instanceof Error ? err.message : "Refund failed");
+        } finally {
+            setBusyId(null);
+        }
+    };
+
     const filteredOrders = orders.filter((order) => {
         if (activeTab === "unpaid") return order.paymentStatus !== "paid";
         if (activeTab === "active") {
-            return !["delivered", "cancelled"].includes(order.status);
+            return !["delivered", "cancelled", "refunded"].includes(order.status);
         }
         if (activeTab === "completed") return order.status === "delivered";
+        if (activeTab === "refunded") {
+            return ["cancelled", "refunded"].includes(order.status);
+        }
         return true;
     });
 
@@ -103,7 +167,6 @@ export default function BuyerOrdersPage() {
     return (
         <div className="min-h-screen bg-gradient-to-b from-slate-50 via-white to-slate-50/80 text-slate-900">
             <div className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
-                {/* Header */}
                 <div className="flex flex-col gap-4 rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <span className="inline-flex rounded-full bg-sky-50 px-3 py-1 text-xs font-medium text-sky-700 ring-1 ring-inset ring-sky-600/20">
@@ -113,7 +176,7 @@ export default function BuyerOrdersPage() {
                             My Orders
                         </h1>
                         <p className="mt-1 text-sm text-slate-500">
-                            Track deliveries, settle unpaid checkouts, and review your purchase history.
+                            Track deliveries, settle unpaid checkouts, and request refunds.
                         </p>
                     </div>
 
@@ -141,7 +204,6 @@ export default function BuyerOrdersPage() {
                     </div>
                 )}
 
-                {/* Orders List */}
                 <section className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm">
                     <div className="flex flex-col gap-3 border-b border-slate-100 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
                         <h2 className="text-lg font-semibold text-slate-900">Order History</h2>
@@ -152,6 +214,7 @@ export default function BuyerOrdersPage() {
                                 { key: "unpaid", label: "Unpaid" },
                                 { key: "active", label: "In Transit" },
                                 { key: "completed", label: "Delivered" },
+                                { key: "refunded", label: "Cancelled / Refunded" },
                             ].map((tab) => (
                                 <button
                                     key={tab.key}
@@ -170,7 +233,9 @@ export default function BuyerOrdersPage() {
                     <div className="divide-y divide-slate-100">
                         {filteredOrders.map((order) => {
                             const id = order._id || order.id;
+                            const status = String(order.status || "pending").toLowerCase();
                             const isPaid = order.paymentStatus === "paid";
+                            const isBusy = payingId === id || busyId === id;
 
                             return (
                                 <div
@@ -186,11 +251,10 @@ export default function BuyerOrdersPage() {
                                                 {order.listingTitle || order.title || "Marketplace Item"}
                                             </h3>
                                             <span
-                                                className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${STATUS_BADGE[order.status] ||
-                                                    "bg-slate-100 text-slate-600"
+                                                className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${STATUS_BADGE[status] || "bg-slate-100 text-slate-600"
                                                     }`}
                                             >
-                                                {order.status || "pending"}
+                                                {status}
                                             </span>
                                         </div>
                                         <p className="text-xs text-slate-500">
@@ -204,21 +268,60 @@ export default function BuyerOrdersPage() {
                                         </p>
                                     </div>
 
-                                    <div className="flex items-center gap-4 sm:justify-end">
-                                        <div className="text-right">
+                                    <div className="flex flex-wrap items-center gap-2.5 sm:justify-end">
+                                        <div className="mr-2 text-right">
                                             <p className="text-xs text-slate-400">Total</p>
                                             <p className="text-lg font-bold text-slate-900">
                                                 ৳{Number(order.totalPrice || 0).toLocaleString()}
                                             </p>
                                         </div>
 
-                                        {!isPaid && order.status !== "cancelled" && (
+                                        {!isPaid && status === "pending" && (
+                                            <>
+                                                <button
+                                                    disabled={isBusy}
+                                                    onClick={() => handlePayNow(id)}
+                                                    className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                                                >
+                                                    {payingId === id ? "Redirecting..." : "Pay Now"}
+                                                </button>
+                                                <button
+                                                    disabled={isBusy}
+                                                    onClick={() => handleStatusChange(id, "cancel")}
+                                                    className="rounded-xl bg-slate-200 px-3 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-300 disabled:opacity-50"
+                                                >
+                                                    Cancel
+                                                </button>
+                                            </>
+                                        )}
+
+                                        {status === "confirmed" && (
                                             <button
-                                                disabled={payingId === id}
-                                                onClick={() => handlePayNow(id)}
-                                                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                                                disabled={isBusy}
+                                                onClick={() => handleStatusChange(id, "ship")}
+                                                className="rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
                                             >
-                                                {payingId === id ? "Redirecting..." : "Pay Now"}
+                                                Mark Shipped
+                                            </button>
+                                        )}
+
+                                        {status === "shipped" && (
+                                            <button
+                                                disabled={isBusy}
+                                                onClick={() => handleStatusChange(id, "deliver")}
+                                                className="rounded-xl bg-sky-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
+                                            >
+                                                Mark Delivered
+                                            </button>
+                                        )}
+
+                                        {!["cancelled", "refunded"].includes(status) && (
+                                            <button
+                                                disabled={isBusy}
+                                                onClick={() => handleRefund(id)}
+                                                className="rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+                                            >
+                                                Refund
                                             </button>
                                         )}
                                     </div>
