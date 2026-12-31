@@ -92,22 +92,27 @@ export default function BuyerOrdersPage() {
     };
 
     useEffect(() => {
+        let targetId = "";
         if (typeof window !== "undefined") {
             const params = new URLSearchParams(window.location.search);
-            const targetId = params.get("payOrderId") || "";
+            targetId = params.get("payOrderId") || "";
             setPayOrderId(targetId);
         }
 
         loadOrders().then((list) => {
             if (typeof window === "undefined") return;
-            const params = new URLSearchParams(window.location.search);
-            const targetId = params.get("payOrderId");
             if (!targetId || autoPayTriggeredRef.current) return;
 
             const matchedOrder = list.find(
                 (o) => String(o._id || o.id) === String(targetId)
             );
-            if (matchedOrder && matchedOrder.paymentStatus !== "paid") {
+            if (
+                matchedOrder &&
+                matchedOrder.paymentStatus !== "paid" &&
+                !["cancelled", "refunded"].includes(
+                    String(matchedOrder.status || "").toLowerCase()
+                )
+            ) {
                 autoPayTriggeredRef.current = true;
                 const nextUrl = new URL(window.location.href);
                 nextUrl.searchParams.delete("payOrderId");
@@ -352,7 +357,7 @@ export default function BuyerOrdersPage() {
                                             </button>
                                         )}
 
-                                        {!["cancelled", "refunded"].includes(status) && (
+                                        {isPaid && !["cancelled", "refunded"].includes(status) && (
                                             <button
                                                 disabled={isBusy}
                                                 onClick={() => handleRefund(id)}
