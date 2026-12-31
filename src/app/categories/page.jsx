@@ -133,6 +133,13 @@ function CategoriesContent() {
                     });
                 }
 
+                for (const preset of DEFAULT_CATEGORY_CARDS) {
+                    const key = preset.name.toLowerCase();
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    merged.push(preset);
+                }
+
                 if (merged.length) {
                     setCategories(merged);
                 }
