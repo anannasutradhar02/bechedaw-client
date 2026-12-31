@@ -2,7 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { apiRequest } from "@/lib/api";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const DEFAULT_CATEGORIES = [
     "Electronics",
@@ -21,6 +24,25 @@ const CONDITION_STYLES = {
     refurbished: "bg-sky-500/90 text-white",
     used: "bg-slate-900/80 text-white",
 };
+
+function getAuthToken() {
+    if (typeof window === "undefined") return "";
+    return (
+        localStorage.getItem("bechedaw_token") ||
+        localStorage.getItem("token") ||
+        ""
+    );
+}
+
+function isItemSold(item) {
+    const status = String(item?.status || item?.listingStatus || "").toLowerCase();
+    const stock = item?.stock ?? item?.quantity;
+    return (
+        status === "sold" ||
+        Boolean(item?.isSold) ||
+        (stock !== undefined && Number(stock) <= 0)
+    );
+}
 
 function normalizeCategoryNames(data) {
     const rawList = Array.isArray(data)
@@ -56,6 +78,7 @@ export default function ListingsSection({
     category = "",
     onCategoryChange,
 }) {
+    const router = useRouter();
     const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
     const [filters, setFilters] = useState({
         q: "",
@@ -75,6 +98,8 @@ export default function ListingsSection({
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [retryKey, setRetryKey] = useState(0);
+    const [orderingId, setOrderingId] = useState(null);
+    const [feedback, setFeedback] = useState("");
 
     useEffect(() => {
         setFilters((prev) => {
@@ -187,6 +212,54 @@ export default function ListingsSection({
         });
         if (typeof onCategoryChange === "function") {
             onCategoryChange("");
+        }
+    }
+
+    async function handleOrderNow(item) {
+        const id = String(item._id || item.id);
+        const token = getAuthToken();
+
+        if (!token) {
+            router.push(`/login?callbackUrl=${encodeURIComponent("/listings")}`);
+            return;
+        }
+
+        if (isItemSold(item)) {
+            setFeedback(`"${item.title}" is already sold.`);
+            return;
+        }
+
+        try {
+            setOrderingId(id);
+            setFeedback("");
+
+            const res = await fetch(`${API_URL}/api/orders`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${token}`,
+                },
+                credentials: "include",
+                body: JSON.stringify({
+                    listingId: id,
+                    quantity: 1,
+                }),
+            });
+
+            const data = await res.json();
+            if (!res.ok) {
+                throw new Error(data.message || "Could not create order.");
+            }
+
+            const createdOrderId = data?.orderId || data?.order?._id || data?.order?.id;
+            const targetUrl = createdOrderId
+                ? `/orders?payOrderId=${encodeURIComponent(String(createdOrderId))}`
+                : "/orders";
+            router.push(targetUrl);
+        } catch (err) {
+            setFeedback(err instanceof Error ? err.message : "Order request failed.");
+        } finally {
+            setOrderingId(null);
         }
     }
 
@@ -309,6 +382,12 @@ export default function ListingsSection({
                 </div>
             )}
 
+            {feedback && (
+                <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3.5 text-sm text-rose-800">
+                    {feedback}
+                </div>
+            )}
+
             {error && (
                 <div className="mb-8 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-800">
                     <p>{error}</p>
@@ -360,7 +439,8 @@ export default function ListingsSection({
             ) : (
                 <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
                     {listings.map((item) => {
-                        const id = item._id || item.id;
+                        const id = String(item._id || item.id);
+                        const sold = isItemSold(item);
                         const imgSrc =
                             item.images?.[0] ||
                             item.image ||
@@ -404,7 +484,7 @@ export default function ListingsSection({
                                     </div>
                                 </div>
 
-                                <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/50 px-5 py-4">
+                                <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/50 px-5 py-4">
                                     <div>
                                         <p className="text-lg font-extrabold tracking-tight text-slate-900 tabular-nums">
                                             ৳{Number(item.price || 0).toLocaleString()}
@@ -413,12 +493,29 @@ export default function ListingsSection({
                                             {item.location || "Bangladesh"}
                                         </p>
                                     </div>
-                                    <Link
-                                        href={`/listings/${id}`}
-                                        className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-emerald-600"
-                                    >
-                                        View Details
-                                    </Link>
+
+                                    <div className="flex items-center gap-2">
+                                        <Link
+                                            href={`/listings/${id}`}
+                                            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                                        >
+                                            View Details
+                                        </Link>
+                                        {sold ? (
+                                            <span className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 ring-1 ring-rose-200">
+                                                Sold Out
+                                            </span>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                disabled={orderingId === id}
+                                                onClick={() => handleOrderNow(item)}
+                                                className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-emerald-600 disabled:opacity-50"
+                                            >
+                                                {orderingId === id ? "Ordering..." : "Order Now"}
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
                             </article>
                         );
