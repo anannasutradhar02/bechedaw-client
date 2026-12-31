@@ -438,6 +438,8 @@ export default function AdminListingsPage() {
                                     const id = item._id || item.id;
                                     const normalizedStatus = normalizeListingStatus(item?.status);
                                     const isFeatured = Boolean(item?.isFeatured);
+                                    const isSold = normalizedStatus === "sold";
+                                    const isRejected = normalizedStatus === "rejected";
 
                                     return (
                                         <tr key={id} className="hover:bg-slate-50/70">
@@ -483,13 +485,13 @@ export default function AdminListingsPage() {
                                                 </Link>
                                                 <button
                                                     type="button"
-                                                    disabled={busyId === id}
+                                                    disabled={busyId === id || isSold || isRejected}
                                                     onClick={() => toggleFeatured(item)}
-                                                    className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                                                    className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
                                                 >
                                                     {isFeatured ? "Unfeature" : "Feature"}
                                                 </button>
-                                                {normalizedStatus !== "active" && (
+                                                {normalizedStatus !== "active" && !isSold && (
                                                     <button
                                                         type="button"
                                                         disabled={busyId === id}
@@ -499,7 +501,7 @@ export default function AdminListingsPage() {
                                                         Approve
                                                     </button>
                                                 )}
-                                                {normalizedStatus !== "rejected" && (
+                                                {normalizedStatus !== "rejected" && !isSold && (
                                                     <button
                                                         type="button"
                                                         disabled={busyId === id}
