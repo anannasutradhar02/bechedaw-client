@@ -314,7 +314,11 @@ export default function ListingsPage() {
                 throw new Error(data.message || "Could not create order.");
             }
 
-            setFeedback(`Order placed for "${item.title}". Go to My Orders to pay.`);
+            const createdOrderId = data?.orderId || data?.order?._id || data?.order?.id;
+            const targetUrl = createdOrderId
+                ? `/orders?payOrderId=${encodeURIComponent(String(createdOrderId))}`
+                : "/orders";
+            router.push(targetUrl);
         } catch (err) {
             setFeedback(err instanceof Error ? err.message : "Order request failed.");
         } finally {
