@@ -52,7 +52,7 @@ function normalizeCategoryNames(data) {
 
 export default function ListingsSection({
     showFilters = true,
-    limit = 9,
+    limit = 6,
     category = "",
     onCategoryChange,
 }) {
@@ -139,10 +139,15 @@ export default function ListingsSection({
                 const items = Array.isArray(data)
                     ? data
                     : data.listings || data.data || data.items || [];
+                const pagination = data.pagination || {};
 
                 setListings(items);
-                setTotalCount(data.total ?? data.totalCount ?? items.length);
-                setTotalPages(Math.max(1, data.totalPages || 1));
+                setTotalCount(
+                    pagination.totalCount ?? data.total ?? data.totalCount ?? items.length
+                );
+                setTotalPages(
+                    Math.max(1, pagination.totalPages || data.totalPages || 1)
+                );
             } catch (err) {
                 if (!active) return;
                 setError(err.message || "Failed to load listings");

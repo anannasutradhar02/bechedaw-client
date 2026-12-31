@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import AiAssistantWidget from "@/components/AiAssistantWidget";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const LOCAL_WISHLIST_KEY = "bechedaw_wishlist_ids";
+const PAGE_LIMIT = 6;
 
-const CATEGORIES = [
-    "all",
+const DEFAULT_CATEGORIES = [
     "electronics",
     "mobiles",
     "laptops",
@@ -18,6 +18,8 @@ const CATEGORIES = [
     "fashion",
     "books",
 ];
+
+const CONDITIONS = ["new", "like-new", "good", "used", "fair", "refurbished"];
 
 function getAuthToken() {
     if (typeof window === "undefined") return "";
@@ -53,11 +55,55 @@ function isItemSold(item) {
     );
 }
 
+function normalizeCategories(data) {
+    const rawList = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.categories)
+            ? data.categories
+            : Array.isArray(data?.data)
+                ? data.data
+                : [];
+
+    const merged = ["all"];
+    const seen = new Set(["all"]);
+
+    for (const entry of rawList) {
+        if (typeof entry === "object" && entry && entry.isActive === false) continue;
+        const name =
+            typeof entry === "string"
+                ? entry.trim()
+                : String(entry?.name || entry?.title || entry?.categoryName || "").trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(key);
+    }
+
+    for (const fallback of DEFAULT_CATEGORIES) {
+        if (!seen.has(fallback)) {
+            seen.add(fallback);
+            merged.push(fallback);
+        }
+    }
+
+    return merged;
+}
+
 export default function ListingsPage() {
     const router = useRouter();
     const [listings, setListings] = useState([]);
+    const [categories, setCategories] = useState(["all", ...DEFAULT_CATEGORIES]);
     const [category, setCategory] = useState("all");
     const [search, setSearch] = useState("");
+    const [condition, setCondition] = useState("");
+    const [location, setLocation] = useState("");
+    const [minPrice, setMinPrice] = useState("");
+    const [maxPrice, setMaxPrice] = useState("");
+    const [sort, setSort] = useState("newest");
+    const [page, setPage] = useState(1);
+    const [totalCount, setTotalCount] = useState(0);
+    const [totalPages, setTotalPages] = useState(1);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [orderingId, setOrderingId] = useState(null);
@@ -72,15 +118,40 @@ export default function ListingsPage() {
         return false;
     };
 
-    const loadListings = async () => {
+    useEffect(() => {
+        let active = true;
+        fetch(`${API_URL}/api/categories`, {
+            credentials: "include",
+            cache: "no-store",
+        })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (!active || !data) return;
+                setCategories(normalizeCategories(data));
+            })
+            .catch(() => { });
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    const loadListings = useCallback(async () => {
         try {
             setLoading(true);
             setError("");
 
             const params = new URLSearchParams();
             params.set("includeSold", "true");
+            params.set("page", String(page));
+            params.set("limit", String(PAGE_LIMIT));
+            params.set("sort", sort);
+
             if (category !== "all") params.set("category", category);
             if (search.trim()) params.set("q", search.trim());
+            if (condition) params.set("condition", condition);
+            if (location.trim()) params.set("location", location.trim());
+            if (minPrice !== "") params.set("minPrice", String(minPrice));
+            if (maxPrice !== "") params.set("maxPrice", String(maxPrice));
 
             const res = await fetch(`${API_URL}/api/listings?${params.toString()}`, {
                 credentials: "include",
@@ -92,17 +163,26 @@ export default function ListingsPage() {
             }
 
             const data = await res.json();
-            setListings(data.listings || data || []);
+            const items = Array.isArray(data)
+                ? data
+                : data.listings || data.data || data.items || [];
+            const pagination = data.pagination || {};
+
+            setListings(items);
+            setTotalCount(
+                pagination.totalCount ?? data.total ?? data.totalCount ?? items.length
+            );
+            setTotalPages(Math.max(1, pagination.totalPages || data.totalPages || 1));
         } catch (err) {
             setError(err instanceof Error ? err.message : "Something went wrong");
         } finally {
             setLoading(false);
         }
-    };
+    }, [page, sort, category, search, condition, location, minPrice, maxPrice]);
 
     useEffect(() => {
         loadListings();
-    }, [category]);
+    }, [loadListings]);
 
     useEffect(() => {
         const localIds = readLocalWishlist();
@@ -131,12 +211,25 @@ export default function ListingsPage() {
 
     const handleSearchSubmit = (e) => {
         e.preventDefault();
+        setPage(1);
         loadListings();
     };
 
     const handleCategoryClick = (cat) => {
         if (cat !== "all" && !requireLogin("/listings")) return;
         setCategory(cat);
+        setPage(1);
+    };
+
+    const handleResetFilters = () => {
+        setCategory("all");
+        setSearch("");
+        setCondition("");
+        setLocation("");
+        setMinPrice("");
+        setMaxPrice("");
+        setSort("newest");
+        setPage(1);
     };
 
     const handleToggleWishlist = async (id) => {
@@ -253,8 +346,11 @@ export default function ListingsPage() {
                             <input
                                 type="text"
                                 value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                                placeholder="Search phones, laptops, desks..."
+                                onChange={(e) => {
+                                    setSearch(e.target.value);
+                                    setPage(1);
+                                }}
+                                placeholder="Search title or description..."
                                 className="flex-1 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm outline-none transition focus:border-slate-400 focus:bg-white"
                             />
                             <button
@@ -266,9 +362,85 @@ export default function ListingsPage() {
                         </form>
                     </div>
 
+                    <div className="mt-5 grid grid-cols-1 gap-3 border-t border-slate-100 pt-5 sm:grid-cols-2 lg:grid-cols-5">
+                        <select
+                            value={condition}
+                            onChange={(e) => {
+                                setCondition(e.target.value);
+                                setPage(1);
+                            }}
+                            className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-800 outline-none focus:border-emerald-500 focus:bg-white"
+                        >
+                            <option value="">Any Condition</option>
+                            {CONDITIONS.map((cond) => (
+                                <option key={cond} value={cond}>
+                                    {cond}
+                                </option>
+                            ))}
+                        </select>
+
+                        <input
+                            type="text"
+                            value={location}
+                            onChange={(e) => {
+                                setLocation(e.target.value);
+                                setPage(1);
+                            }}
+                            placeholder="Location (e.g. Dhaka)"
+                            className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:bg-white"
+                        />
+
+                        <input
+                            type="number"
+                            min="0"
+                            value={minPrice}
+                            onChange={(e) => {
+                                setMinPrice(e.target.value);
+                                setPage(1);
+                            }}
+                            placeholder="Min Price (৳)"
+                            className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:bg-white"
+                        />
+
+                        <input
+                            type="number"
+                            min="0"
+                            value={maxPrice}
+                            onChange={(e) => {
+                                setMaxPrice(e.target.value);
+                                setPage(1);
+                            }}
+                            placeholder="Max Price (৳)"
+                            className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:bg-white"
+                        />
+
+                        <div className="flex gap-2">
+                            <select
+                                value={sort}
+                                onChange={(e) => {
+                                    setSort(e.target.value);
+                                    setPage(1);
+                                }}
+                                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 outline-none focus:border-emerald-500 focus:bg-white"
+                            >
+                                <option value="newest">Newest</option>
+                                <option value="price_asc">Price: Low to High</option>
+                                <option value="price_desc">Price: High to Low</option>
+                                <option value="popular">Most Popular</option>
+                            </select>
+                            <button
+                                type="button"
+                                onClick={handleResetFilters}
+                                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                                Reset
+                            </button>
+                        </div>
+                    </div>
+
                     <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap gap-2">
-                            {CATEGORIES.map((cat) => (
+                            {categories.map((cat) => (
                                 <button
                                     key={cat}
                                     type="button"
@@ -283,12 +455,17 @@ export default function ListingsPage() {
                             ))}
                         </div>
 
-                        <Link
-                            href="/wishlist"
-                            className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-4 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
-                        >
-                            ♥ Wishlist ({wishlistIds.length})
-                        </Link>
+                        <div className="flex items-center gap-2">
+                            <span className="rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-700">
+                                {loading ? "Loading..." : `${totalCount} items`}
+                            </span>
+                            <Link
+                                href="/wishlist"
+                                className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-4 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+                            >
+                                ♥ Wishlist ({wishlistIds.length})
+                            </Link>
+                        </div>
                     </div>
                 </section>
 
@@ -447,6 +624,43 @@ export default function ListingsPage() {
                                 </article>
                             );
                         })}
+                    </div>
+                )}
+
+                {totalPages > 1 && (
+                    <div className="flex items-center justify-center gap-2 pt-2">
+                        <button
+                            type="button"
+                            disabled={page <= 1}
+                            onClick={() => setPage((p) => Math.max(1, p - 1))}
+                            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        >
+                            Previous
+                        </button>
+                        {Array.from({ length: totalPages }).map((_, idx) => {
+                            const pageNum = idx + 1;
+                            return (
+                                <button
+                                    key={pageNum}
+                                    type="button"
+                                    onClick={() => setPage(pageNum)}
+                                    className={`h-9 w-9 rounded-xl border text-xs font-semibold ${page === pageNum
+                                        ? "border-emerald-600 bg-emerald-600 text-white"
+                                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                        }`}
+                                >
+                                    {pageNum}
+                                </button>
+                            );
+                        })}
+                        <button
+                            type="button"
+                            disabled={page >= totalPages}
+                            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        >
+                            Next
+                        </button>
                     </div>
                 )}
             </div>
