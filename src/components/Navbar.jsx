@@ -56,6 +56,13 @@ function readCachedUser() {
     }
 }
 
+function hasStoredToken() {
+    if (typeof window === "undefined") return false;
+    return Boolean(
+        localStorage.getItem("bechedaw_token") || localStorage.getItem("token")
+    );
+}
+
 function NavbarContent({ user: propUser = null, onLogout }) {
     const pathname = usePathname();
     const router = useRouter();
@@ -173,6 +180,17 @@ function NavbarContent({ user: propUser = null, onLogout }) {
 
     const user = propUser || resolvedUser;
 
+    const handleProtectedNavClick = (e, href) => {
+        if (href !== "/categories") return false;
+        if (!user && !hasStoredToken()) {
+            e.preventDefault();
+            setMenuOpen(false);
+            router.push(`/login?callbackUrl=${encodeURIComponent(href)}`);
+            return true;
+        }
+        return false;
+    };
+
     const handleSearch = (e) => {
         e.preventDefault();
         const trimmed = query.trim();
@@ -212,6 +230,7 @@ function NavbarContent({ user: propUser = null, onLogout }) {
                             <Link
                                 key={item.href}
                                 href={item.href}
+                                onClick={(e) => handleProtectedNavClick(e, item.href)}
                                 className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-sm font-medium transition-all ${active
                                     ? "bg-white text-emerald-700 shadow-sm ring-1 ring-slate-200/80"
                                     : "text-slate-600 hover:bg-white/60 hover:text-slate-900"
@@ -422,7 +441,10 @@ function NavbarContent({ user: propUser = null, onLogout }) {
                                 <Link
                                     key={item.href}
                                     href={item.href}
-                                    onClick={() => setMenuOpen(false)}
+                                    onClick={(e) => {
+                                        if (handleProtectedNavClick(e, item.href)) return;
+                                        setMenuOpen(false);
+                                    }}
                                     className={`rounded-xl px-3.5 py-2 text-sm font-medium transition ${active
                                         ? "bg-emerald-50 text-emerald-700"
                                         : "text-slate-700 hover:bg-slate-100"

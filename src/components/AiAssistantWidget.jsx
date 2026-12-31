@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 
 const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -13,16 +14,23 @@ const STARTER_PROMPTS = [
     "Show me approved furniture listings",
 ];
 
-function getAuthHeaders() {
-    if (typeof window === "undefined") return {};
-    const token =
+function getAuthToken() {
+    if (typeof window === "undefined") return "";
+    return (
         localStorage.getItem("bechedaw_token") ||
         localStorage.getItem("token") ||
-        "";
+        ""
+    );
+}
+
+function getAuthHeaders() {
+    const token = getAuthToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 export default function AiChatWidget() {
+    const router = useRouter();
+    const pathname = usePathname();
     const [open, setOpen] = useState(false);
     const [input, setInput] = useState("");
     const [sending, setSending] = useState(false);
@@ -33,7 +41,21 @@ export default function AiChatWidget() {
         },
     ]);
 
+    const requireLogin = () => {
+        if (getAuthToken()) return true;
+        const callbackUrl = encodeURIComponent(pathname || "/");
+        router.push(`/login?callbackUrl=${callbackUrl}`);
+        return false;
+    };
+
+    const handleToggleOpen = () => {
+        if (!open && !requireLogin()) return;
+        setOpen((prev) => !prev);
+    };
+
     const sendMessage = async (text) => {
+        if (!requireLogin()) return;
+
         const trimmed = String(text || "").trim();
         if (!trimmed || sending) return;
 
@@ -51,6 +73,11 @@ export default function AiChatWidget() {
                 credentials: "include",
                 body: JSON.stringify({ message: trimmed }),
             });
+
+            if (res.status === 401) {
+                requireLogin();
+                return;
+            }
 
             const data = await res.json().catch(() => ({}));
             if (!res.ok) {
@@ -116,8 +143,8 @@ export default function AiChatWidget() {
                             >
                                 <div
                                     className={`max-w-[85%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-xs ${msg.role === "user"
-                                            ? "bg-slate-900 text-white"
-                                            : "border border-slate-200/80 bg-white text-slate-800"
+                                        ? "bg-slate-900 text-white"
+                                        : "border border-slate-200/80 bg-white text-slate-800"
                                         }`}
                                 >
                                     {msg.text}
@@ -179,7 +206,7 @@ export default function AiChatWidget() {
 
             <button
                 type="button"
-                onClick={() => setOpen((prev) => !prev)}
+                onClick={handleToggleOpen}
                 className="flex items-center gap-2.5 rounded-full bg-slate-900 px-5 py-3 text-sm font-medium text-white shadow-lg transition hover:bg-slate-800"
             >
                 <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />

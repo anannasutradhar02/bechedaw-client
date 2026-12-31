@@ -75,6 +75,14 @@ function ListingDetailsContent() {
   const [wishlistNotice, setWishlistNotice] = useState("");
 
   useEffect(() => {
+    const token = getAuthToken();
+    if (!token) {
+      const target = listingId ? `/listings/${listingId}` : "/listings";
+      router.replace(`/login?callbackUrl=${encodeURIComponent(target)}`);
+    }
+  }, [listingId, router]);
+
+  useEffect(() => {
     if (!listingId) return;
     let active = true;
 
@@ -183,7 +191,7 @@ function ListingDetailsContent() {
 
     const token = getAuthToken();
     if (!token) {
-      router.push("/login");
+      router.push(`/login?callbackUrl=${encodeURIComponent(`/listings/${listingId}`)}`);
       return;
     }
 
@@ -242,7 +250,7 @@ function ListingDetailsContent() {
 
     const token = getAuthToken();
     if (!token) {
-      router.push("/login");
+      router.push(`/login?callbackUrl=${encodeURIComponent(`/listings/${listingId}`)}`);
       return;
     }
 

@@ -12,6 +12,7 @@ const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
 
 const AUTH_IMAGE =
   "https://images.unsplash.com/photo-1556740738-b6a63e27c4df?auto=format&fit=crop&w=1200&q=85";
+const OAUTH_CALLBACK_STORAGE_KEY = "bechedaw_oauth_callback_url";
 
 function decodeBase64Url(input) {
   const normalized = input.replace(/-/g, "+").replace(/_/g, "/");
@@ -28,10 +29,19 @@ function getDashboardRoute(role) {
   return "/dashboard/user";
 }
 
+function getSafeCallbackUrl(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "";
+  if (trimmed.startsWith("/login") || trimmed.startsWith("/register")) return "";
+  return trimmed;
+}
+
 function LoginContent() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [callbackUrl, setCallbackUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -42,6 +52,18 @@ function LoginContent() {
     const oauthError = params.get("error");
     const oauthPayload = params.get("oauth");
     const sellerPending = params.get("seller") === "pending";
+    const queryCallback = getSafeCallbackUrl(
+      params.get("callbackUrl") || params.get("redirect") || ""
+    );
+
+    if (queryCallback) {
+      setCallbackUrl(queryCallback);
+      try {
+        sessionStorage.setItem(OAUTH_CALLBACK_STORAGE_KEY, queryCallback);
+      } catch {
+        // Ignore storage errors
+      }
+    }
 
     if (sellerPending) {
       setNotice(
@@ -60,9 +82,21 @@ function LoginContent() {
         saveAuthSession(parsed?.token || null, parsed?.user || null);
         window.dispatchEvent(new Event("bechedaw-auth-change"));
 
+        let savedCallback = queryCallback;
+        if (!savedCallback) {
+          try {
+            savedCallback = getSafeCallbackUrl(
+              sessionStorage.getItem(OAUTH_CALLBACK_STORAGE_KEY) || ""
+            );
+            sessionStorage.removeItem(OAUTH_CALLBACK_STORAGE_KEY);
+          } catch {
+            savedCallback = "";
+          }
+        }
+
         window.history.replaceState({}, "", "/login");
 
-        router.replace(getDashboardRoute(parsed?.user?.role));
+        router.replace(savedCallback || getDashboardRoute(parsed?.user?.role));
         router.refresh();
       } catch {
         setError("Google login session could not be processed.");
@@ -75,6 +109,14 @@ function LoginContent() {
       typeof window !== "undefined"
         ? window.location.origin
         : (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
+
+    if (typeof window !== "undefined" && callbackUrl) {
+      try {
+        sessionStorage.setItem(OAUTH_CALLBACK_STORAGE_KEY, callbackUrl);
+      } catch {
+        // Ignore storage errors
+      }
+    }
 
     const googleAuthUrl = new URL(`${API_BASE}/auth/google`);
     googleAuthUrl.searchParams.set("redirect_to", `${redirectOrigin}/login`);
@@ -99,7 +141,19 @@ function LoginContent() {
       saveAuthSession(data.token || null, data.user || null);
       window.dispatchEvent(new Event("bechedaw-auth-change"));
 
-      router.push(getDashboardRoute(data.user?.role));
+      let targetRoute = callbackUrl;
+      if (!targetRoute && typeof window !== "undefined") {
+        try {
+          targetRoute = getSafeCallbackUrl(
+            sessionStorage.getItem(OAUTH_CALLBACK_STORAGE_KEY) || ""
+          );
+          sessionStorage.removeItem(OAUTH_CALLBACK_STORAGE_KEY);
+        } catch {
+          targetRoute = "";
+        }
+      }
+
+      router.push(targetRoute || getDashboardRoute(data.user?.role));
       router.refresh();
     } catch (err) {
       setError(err.message || "Login failed");

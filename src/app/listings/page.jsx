@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import AiAssistantWidget from "@/components/AiAssistantWidget";
 
@@ -53,6 +54,7 @@ function isItemSold(item) {
 }
 
 export default function ListingsPage() {
+    const router = useRouter();
     const [listings, setListings] = useState([]);
     const [category, setCategory] = useState("all");
     const [search, setSearch] = useState("");
@@ -62,6 +64,13 @@ export default function ListingsPage() {
     const [feedback, setFeedback] = useState("");
     const [wishlistIds, setWishlistIds] = useState([]);
     const [togglingId, setTogglingId] = useState(null);
+
+    const requireLogin = (targetPath = "/listings") => {
+        const token = getAuthToken();
+        if (token) return true;
+        router.push(`/login?callbackUrl=${encodeURIComponent(targetPath)}`);
+        return false;
+    };
 
     const loadListings = async () => {
         try {
@@ -125,6 +134,11 @@ export default function ListingsPage() {
         loadListings();
     };
 
+    const handleCategoryClick = (cat) => {
+        if (cat !== "all" && !requireLogin("/listings")) return;
+        setCategory(cat);
+    };
+
     const handleToggleWishlist = async (id) => {
         const listingId = String(id);
         if (togglingId === listingId) return;
@@ -175,6 +189,8 @@ export default function ListingsPage() {
     };
 
     const handleBuyNow = async (item) => {
+        if (!requireLogin("/listings")) return;
+
         if (isItemSold(item)) {
             setFeedback(`"${item.title}" is already sold.`);
             return;
@@ -256,7 +272,7 @@ export default function ListingsPage() {
                                 <button
                                     key={cat}
                                     type="button"
-                                    onClick={() => setCategory(cat)}
+                                    onClick={() => handleCategoryClick(cat)}
                                     className={`rounded-full px-4 py-1.5 text-xs font-medium capitalize transition ${category === cat
                                         ? "bg-slate-900 text-white shadow-xs"
                                         : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
@@ -328,7 +344,14 @@ export default function ListingsPage() {
                                         }`}
                                 >
                                     <div className="relative h-48 overflow-hidden bg-slate-100">
-                                        <Link href={`/listings/${id}`}>
+                                        <Link
+                                            href={`/listings/${id}`}
+                                            onClick={(e) => {
+                                                if (!requireLogin(`/listings/${id}`)) {
+                                                    e.preventDefault();
+                                                }
+                                            }}
+                                        >
                                             <img
                                                 src={image}
                                                 alt={item.title}
@@ -376,7 +399,14 @@ export default function ListingsPage() {
                                                 </span>
                                                 <span>{item.location || "Bangladesh"}</span>
                                             </div>
-                                            <Link href={`/listings/${id}`}>
+                                            <Link
+                                                href={`/listings/${id}`}
+                                                onClick={(e) => {
+                                                    if (!requireLogin(`/listings/${id}`)) {
+                                                        e.preventDefault();
+                                                    }
+                                                }}
+                                            >
                                                 <h2 className="mt-1.5 line-clamp-1 text-base font-semibold text-slate-900 hover:text-emerald-700">
                                                     {item.title}
                                                 </h2>
