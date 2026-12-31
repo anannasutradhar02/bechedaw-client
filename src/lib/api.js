@@ -21,15 +21,26 @@ function normalizeEndpoint(endpoint) {
       : withSlash;
 }
 
+function getStoredToken() {
+  if (typeof window === "undefined") return "";
+  return (
+    localStorage.getItem("bechedaw_token") ||
+    localStorage.getItem("token") ||
+    ""
+  );
+}
+
 export async function apiRequest(endpoint, options = {}) {
   const { token, headers = {}, ...rest } = options;
   const normalizedPath = normalizeEndpoint(endpoint);
+  const resolvedToken = token || getStoredToken();
 
   const response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
+    credentials: "include",
     ...rest,
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(resolvedToken ? { Authorization: `Bearer ${resolvedToken}` } : {}),
       ...headers,
     },
     cache: "no-store",
@@ -38,7 +49,7 @@ export async function apiRequest(endpoint, options = {}) {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    const error = new Error(data.message || "Request failed");
+    const error = new Error(data.message || data.error || "Request failed");
     error.status = response.status;
     error.data = data;
     throw error;
