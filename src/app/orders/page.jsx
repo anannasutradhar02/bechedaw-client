@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getAuthToken } from "@/lib/auth-client";
 
 const RAW_API_URL =
@@ -24,6 +24,8 @@ export default function BuyerOrdersPage() {
     const [error, setError] = useState("");
     const [payingId, setPayingId] = useState(null);
     const [busyId, setBusyId] = useState(null);
+    const [payOrderId, setPayOrderId] = useState("");
+    const autoPayTriggeredRef = useRef(false);
 
     const authHeaders = () => {
         const token = getAuthToken();
@@ -50,17 +52,16 @@ export default function BuyerOrdersPage() {
             }
 
             const data = await res.json();
-            setOrders(data.orders || data || []);
+            const list = data.orders || data || [];
+            setOrders(list);
+            return list;
         } catch (err) {
             setError(err instanceof Error ? err.message : "Something went wrong");
+            return [];
         } finally {
             setLoading(false);
         }
     };
-
-    useEffect(() => {
-        loadOrders();
-    }, []);
 
     const handlePayNow = async (orderId) => {
         try {
@@ -89,6 +90,32 @@ export default function BuyerOrdersPage() {
             setPayingId(null);
         }
     };
+
+    useEffect(() => {
+        if (typeof window !== "undefined") {
+            const params = new URLSearchParams(window.location.search);
+            const targetId = params.get("payOrderId") || "";
+            setPayOrderId(targetId);
+        }
+
+        loadOrders().then((list) => {
+            if (typeof window === "undefined") return;
+            const params = new URLSearchParams(window.location.search);
+            const targetId = params.get("payOrderId");
+            if (!targetId || autoPayTriggeredRef.current) return;
+
+            const matchedOrder = list.find(
+                (o) => String(o._id || o.id) === String(targetId)
+            );
+            if (matchedOrder && matchedOrder.paymentStatus !== "paid") {
+                autoPayTriggeredRef.current = true;
+                const nextUrl = new URL(window.location.href);
+                nextUrl.searchParams.delete("payOrderId");
+                window.history.replaceState({}, "", nextUrl.toString());
+                handlePayNow(matchedOrder._id || matchedOrder.id);
+            }
+        });
+    }, []);
 
     const handleStatusChange = async (orderId, action) => {
         try {
@@ -198,6 +225,12 @@ export default function BuyerOrdersPage() {
                     </div>
                 </div>
 
+                {payOrderId && payingId === payOrderId && (
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3.5 text-sm font-medium text-emerald-900">
+                        Opening Stripe checkout for order #{String(payOrderId).slice(-6)}...
+                    </div>
+                )}
+
                 {error && (
                     <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
                         {error}
@@ -220,8 +253,8 @@ export default function BuyerOrdersPage() {
                                     key={tab.key}
                                     onClick={() => setActiveTab(tab.key)}
                                     className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${activeTab === tab.key
-                                            ? "bg-white text-slate-900 shadow-xs"
-                                            : "text-slate-600 hover:text-slate-900"
+                                        ? "bg-white text-slate-900 shadow-xs"
+                                        : "text-slate-600 hover:text-slate-900"
                                         }`}
                                 >
                                     {tab.label}
@@ -236,11 +269,15 @@ export default function BuyerOrdersPage() {
                             const status = String(order.status || "pending").toLowerCase();
                             const isPaid = order.paymentStatus === "paid";
                             const isBusy = payingId === id || busyId === id;
+                            const isHighlighted = payOrderId && String(id) === String(payOrderId);
 
                             return (
                                 <div
                                     key={id}
-                                    className="flex flex-col gap-4 px-6 py-5 transition hover:bg-slate-50/60 sm:flex-row sm:items-center sm:justify-between"
+                                    className={`flex flex-col gap-4 px-6 py-5 transition sm:flex-row sm:items-center sm:justify-between ${isHighlighted
+                                        ? "bg-emerald-50/60 ring-1 ring-inset ring-emerald-200"
+                                        : "hover:bg-slate-50/60"
+                                        }`}
                                 >
                                     <div className="space-y-1">
                                         <div className="flex flex-wrap items-center gap-2">
