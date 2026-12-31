@@ -63,7 +63,12 @@ const MENUS = {
 
 function isNavActive(pathname, href) {
     if (!pathname) return false;
-    if (href === "/dashboard/user" || href === "/dashboard/seller" || href === "/dashboard/admin") {
+    if (
+        href === "/dashboard/user" ||
+        href === "/dashboard/seller" ||
+        href === "/dashboard/admin" ||
+        href === "/dashboard/seller/listings"
+    ) {
         return pathname === href;
     }
     return pathname === href || pathname.startsWith(`${href}/`);
