@@ -5,7 +5,26 @@ import { useRouter } from "next/navigation";
 import DashboardShell from "@/components/DashboardShell";
 import { uploadImageToImgBB } from "@/lib/imagebb";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+
+function normalizeApiBase(url) {
+    const trimmed = String(url || "http://localhost:8000")
+        .trim()
+        .replace(/\/+$/, "");
+    return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
+}
+
+const API_BASE = normalizeApiBase(RAW_API_URL);
+
+const DEFAULT_CATEGORIES = [
+    { value: "electronics", label: "Electronics" },
+    { value: "mobiles", label: "Mobiles" },
+    { value: "laptops", label: "Laptops" },
+    { value: "furniture", label: "Furniture" },
+    { value: "vehicles", label: "Vehicles" },
+    { value: "fashion", label: "Fashion" },
+    { value: "books", label: "Books" },
+];
 
 function getAuthHeaders() {
     if (typeof window === "undefined") return {};
@@ -25,10 +44,47 @@ function readCachedUser() {
     }
 }
 
+function normalizeCategoryOptions(data) {
+    const rawList = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.categories)
+            ? data.categories
+            : Array.isArray(data?.data)
+                ? data.data
+                : [];
+
+    const merged = [];
+    const seen = new Set();
+
+    for (const entry of rawList) {
+        if (typeof entry === "object" && entry && entry.isActive === false) {
+            continue;
+        }
+        const label =
+            typeof entry === "string"
+                ? entry.trim()
+                : String(entry?.name || entry?.title || entry?.categoryName || "").trim();
+        if (!label) continue;
+        const value = label.toLowerCase();
+        if (seen.has(value)) continue;
+        seen.add(value);
+        merged.push({ value, label });
+    }
+
+    for (const fallback of DEFAULT_CATEGORIES) {
+        if (seen.has(fallback.value)) continue;
+        seen.add(fallback.value);
+        merged.push(fallback);
+    }
+
+    return merged;
+}
+
 export default function CreateSellerListingPage() {
     const router = useRouter();
     const fileInputRef = useRef(null);
     const [currentUser, setCurrentUser] = useState(() => readCachedUser());
+    const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
     const [title, setTitle] = useState("");
     const [price, setPrice] = useState("");
     const [category, setCategory] = useState("electronics");
@@ -46,7 +102,7 @@ export default function CreateSellerListingPage() {
         if (cached) setCurrentUser(cached);
 
         try {
-            const res = await fetch(`${API_URL}/api/auth/me`, {
+            const res = await fetch(`${API_BASE}/auth/me`, {
                 credentials: "include",
                 headers: getAuthHeaders(),
             });
@@ -64,9 +120,31 @@ export default function CreateSellerListingPage() {
         }
     }, []);
 
+    const loadCategories = useCallback(async () => {
+        try {
+            const res = await fetch(`${API_BASE}/categories`, {
+                credentials: "include",
+                cache: "no-store",
+                headers: {
+                    ...getAuthHeaders(),
+                    "Cache-Control": "no-cache",
+                },
+            });
+            if (!res.ok) return;
+            const data = await res.json().catch(() => ({}));
+            const merged = normalizeCategoryOptions(data);
+            if (merged.length) {
+                setCategories(merged);
+            }
+        } catch {
+            // Keep DEFAULT_CATEGORIES on transient network error
+        }
+    }, []);
+
     useEffect(() => {
         loadUser();
-    }, [loadUser]);
+        loadCategories();
+    }, [loadUser, loadCategories]);
 
     const handleFileUpload = async (e) => {
         const file = e.target.files?.[0];
@@ -103,7 +181,7 @@ export default function CreateSellerListingPage() {
 
         try {
             setSubmitting(true);
-            const res = await fetch(`${API_URL}/api/listings`, {
+            const res = await fetch(`${API_BASE}/listings`, {
                 method: "POST",
                 credentials: "include",
                 headers: {
@@ -193,13 +271,11 @@ export default function CreateSellerListingPage() {
                             onChange={(e) => setCategory(e.target.value)}
                             className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                         >
-                            <option value="electronics">Electronics</option>
-                            <option value="mobiles">Mobiles</option>
-                            <option value="laptops">Laptops</option>
-                            <option value="furniture">Furniture</option>
-                            <option value="vehicles">Vehicles</option>
-                            <option value="fashion">Fashion</option>
-                            <option value="books">Books</option>
+                            {categories.map((cat) => (
+                                <option key={cat.value} value={cat.value}>
+                                    {cat.label}
+                                </option>
+                            ))}
                         </select>
                     </div>
 
