@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 
 const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const API_BASE = String(RAW_API_URL).replace(/\/+$/, "").endsWith("/api")
@@ -28,7 +28,7 @@ function getAuthHeaders() {
     return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export default function AiChatWidget() {
+function AiChatWidgetContent() {
     const router = useRouter();
     const pathname = usePathname();
     const [open, setOpen] = useState(false);
@@ -213,5 +213,13 @@ export default function AiChatWidget() {
                 <span>{open ? "Hide Assistant" : "Ask AI"}</span>
             </button>
         </div>
+    );
+}
+
+export default function AiChatWidget() {
+    return (
+        <Suspense fallback={null}>
+            <AiChatWidgetContent />
+        </Suspense>
     );
 }
