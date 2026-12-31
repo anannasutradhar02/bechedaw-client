@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { apiRequest } from "@/lib/api";
 
-const CATEGORIES = [
+const DEFAULT_CATEGORIES = [
     "Electronics",
     "Furniture",
     "Vehicles",
@@ -22,10 +22,44 @@ const CONDITION_STYLES = {
     used: "bg-slate-900/80 text-white",
 };
 
-export default function ListingsSection({ showFilters = true, limit = 9 }) {
+function normalizeCategoryNames(data) {
+    const rawList = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.categories)
+            ? data.categories
+            : Array.isArray(data?.data)
+                ? data.data
+                : [];
+
+    const names = [];
+    const seen = new Set();
+
+    for (const item of rawList) {
+        if (typeof item === "object" && item && item.isActive === false) continue;
+        const name =
+            typeof item === "string"
+                ? item.trim()
+                : String(item?.name || item?.title || item?.categoryName || "").trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        names.push(name);
+    }
+
+    return names;
+}
+
+export default function ListingsSection({
+    showFilters = true,
+    limit = 9,
+    category = "",
+    onCategoryChange,
+}) {
+    const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
     const [filters, setFilters] = useState({
         q: "",
-        category: "",
+        category: category || "",
         condition: "",
         location: "",
         minPrice: "",
@@ -41,6 +75,48 @@ export default function ListingsSection({ showFilters = true, limit = 9 }) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [retryKey, setRetryKey] = useState(0);
+
+    useEffect(() => {
+        setFilters((prev) => {
+            const nextCategory = category || "";
+            if (prev.category === nextCategory && prev.limit === limit) return prev;
+            return {
+                ...prev,
+                category: nextCategory,
+                limit,
+                page: 1,
+            };
+        });
+    }, [category, limit]);
+
+    useEffect(() => {
+        let active = true;
+
+        async function loadCategories() {
+            try {
+                const data = await apiRequest("/api/categories");
+                if (!active) return;
+                const names = normalizeCategoryNames(data);
+                if (!names.length) return;
+
+                const merged = [...names];
+                const seen = new Set(names.map((n) => n.toLowerCase()));
+                for (const fallback of DEFAULT_CATEGORIES) {
+                    if (!seen.has(fallback.toLowerCase())) {
+                        merged.push(fallback);
+                    }
+                }
+                setCategories(merged);
+            } catch {
+                // Keep DEFAULT_CATEGORIES on error
+            }
+        }
+
+        loadCategories();
+        return () => {
+            active = false;
+        };
+    }, []);
 
     useEffect(() => {
         let active = true;
@@ -87,6 +163,9 @@ export default function ListingsSection({ showFilters = true, limit = 9 }) {
             [key]: value,
             page: 1,
         }));
+        if (key === "category" && typeof onCategoryChange === "function") {
+            onCategoryChange(value);
+        }
     }
 
     function handleReset() {
@@ -101,7 +180,16 @@ export default function ListingsSection({ showFilters = true, limit = 9 }) {
             page: 1,
             limit,
         });
+        if (typeof onCategoryChange === "function") {
+            onCategoryChange("");
+        }
     }
+
+    const categoryOptions =
+        filters.category &&
+            !categories.some((c) => c.toLowerCase() === filters.category.toLowerCase())
+            ? [filters.category, ...categories]
+            : categories;
 
     return (
         <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
@@ -149,7 +237,7 @@ export default function ListingsSection({ showFilters = true, limit = 9 }) {
                         className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/15"
                     >
                         <option value="">All Categories</option>
-                        {CATEGORIES.map((cat) => (
+                        {categoryOptions.map((cat) => (
                             <option key={cat} value={cat}>
                                 {cat}
                             </option>
@@ -354,8 +442,8 @@ export default function ListingsSection({ showFilters = true, limit = 9 }) {
                                 type="button"
                                 onClick={() => setFilters((prev) => ({ ...prev, page: pageNum }))}
                                 className={`h-9 w-9 rounded-xl border text-xs font-semibold transition ${filters.page === pageNum
-                                        ? "border-emerald-600 bg-emerald-600 text-white shadow-sm shadow-emerald-600/20"
-                                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                    ? "border-emerald-600 bg-emerald-600 text-white shadow-sm shadow-emerald-600/20"
+                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                                     }`}
                             >
                                 {pageNum}
