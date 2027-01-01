@@ -22,6 +22,24 @@ function getAuthHeaders() {
     return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+function getStoredRole() {
+    if (typeof window === "undefined") return "user";
+    try {
+        const raw =
+            localStorage.getItem("bechedaw_user") ||
+            localStorage.getItem("user") ||
+            "";
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            const r = String(parsed?.role || "").toLowerCase();
+            if (r === "seller" || r === "admin") return r;
+        }
+    } catch {
+        // ignore parse errors
+    }
+    return "user";
+}
+
 function escapeHtml(value) {
     return String(value ?? "")
         .replace(/&/g, "&amp;")
@@ -47,7 +65,7 @@ function downloadOrderReceipt(order, id) {
   <meta charset="utf-8" />
   <title>Bechedaw Receipt - #${escapeHtml(String(id || "").slice(-8))}</title>
   <style>
-    * { box-sizing: border-box; }
+- { box-sizing: border-box; }
     body {
       margin: 0;
       padding: 36px;
@@ -215,6 +233,11 @@ function OrderDetailsContent() {
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
     const [review, setReview] = useState({ rating: 5, comment: "" });
+    const [viewerRole, setViewerRole] = useState("user");
+
+    useEffect(() => {
+        setViewerRole(getStoredRole());
+    }, []);
 
     const loadOrder = async () => {
         if (!id) return;
@@ -345,7 +368,7 @@ function OrderDetailsContent() {
 
     return (
         <DashboardShell
-            role="user"
+            role={viewerRole}
             title={`Order #${String(id || "").slice(-8)}`}
             subtitle="Timeline, receipt download, delivery confirmation, and verified review."
         >
@@ -537,7 +560,11 @@ function OrderDetailsContent() {
                                 </button>
                             )}
                             <Link
-                                href="/dashboard/user/orders"
+                                href={
+                                    viewerRole === "seller"
+                                        ? "/dashboard/seller/sales"
+                                        : "/dashboard/user/orders"
+                                }
                                 className="rounded-2xl bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200"
                             >
                                 All Orders
