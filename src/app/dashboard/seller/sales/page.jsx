@@ -330,8 +330,8 @@ export default function SellerSalesPage() {
                                     const canDeliver =
                                         isPaid && ["confirmed", "shipped"].includes(status);
                                     const canRefund =
-                                        !["cancelled", "refunded"].includes(status) &&
-                                        paymentStatus !== "refunded";
+                                        isPaid &&
+                                        !["delivered", "cancelled", "refunded"].includes(status);
 
                                     return (
                                         <tr key={id} className="hover:bg-slate-50/70">
